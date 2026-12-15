@@ -134,15 +134,19 @@ class VideoRecorder(
         synchronized(lock) {
             val s = surface ?: return
             if (!s.isValid) return
-            var c: android.graphics.Canvas? = null
+            val cv: android.graphics.Canvas? = try {
+                s.lockHardwareCanvas()
+            } catch (e: Exception) {
+                try { s.lockCanvas(null) } catch (e2: Exception) { null }
+            }
+            if (cv == null) return
             try {
-                c = try { s.lockHardwareCanvas() } catch (e: Exception) { s.lockCanvas(null) }
                 paint.isFilterBitmap = !cam.pix
-                c.drawBitmap(bmp, null, dstRect, paint)
-                Stamp.draw(c, w, h, cam, prefs)
+                cv.drawBitmap(bmp, null, dstRect, paint)
+                Stamp.draw(cv, w, h, cam, prefs)
             } catch (e: Exception) {
             } finally {
-                if (c != null) try { s.unlockCanvasAndPost(c) } catch (e: Exception) { }
+                try { s.unlockCanvasAndPost(cv) } catch (e: Exception) { }
             }
         }
     }
