@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- cuerpo de la cámara -->
+    <path android:fillColor="#E8B06F"
+        android:pathData="M30,40 L40,40 L44,34 L64,34 L68,40 L78,40 Q82,40 82,44 L82,70 Q82,74 78,74 L30,74 Q26,74 26,70 L26,44 Q26,40 30,40 Z" />
+    <!-- lente -->
+    <path android:fillColor="#1A1410"
+        android:pathData="M54,57 m-13,0 a13,13 0 1,0 26,0 a13,13 0 1,0 -26,0" />
+    <path android:fillColor="#7A4B22"
+        android:pathData="M54,57 m-8.5,0 a8.5,8.5 0 1,0 17,0 a8.5,8.5 0 1,0 -17,0" />
+    <path android:fillColor="#E8B06F"
+        android:pathData="M51,54 m-2.4,0 a2.4,2.4 0 1,0 4.8,0 a2.4,2.4 0 1,0 -4.8,0" />
+    <!-- piloto -->
+    <path android:fillColor="#D8402E"
+        android:pathData="M72,46 m-2,0 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0" />
+</vector>

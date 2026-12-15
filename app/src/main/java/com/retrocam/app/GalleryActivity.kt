@@ -1,0 +1,310 @@
+package com.retrocam.app
+
+import android.content.ContentUris
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.util.LruCache
+import android.util.Size
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.BaseAdapter
+import android.widget.FrameLayout
+import android.widget.GridView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.MediaController
+import android.widget.TextView
+import android.widget.Toast
+import android.widget.VideoView
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import java.util.concurrent.Executors
+
+/** Galería de RetroCam: cuadrícula con filtro por tipo y por cámara, visor, compartir, borrar y editar. */
+class GalleryActivity : AppCompatActivity() {
+
+    private lateinit var prefs: Prefs
+    private lateinit var grid: GridView
+    private lateinit var filterRow: LinearLayout
+    private lateinit var title: TextView
+    private lateinit var empty: TextView
+    private lateinit var viewer: FrameLayout
+    private lateinit var viewerBody: FrameLayout
+
+    private val io = Executors.newFixedThreadPool(3)
+    private val ui = Handler(Looper.getMainLooper())
+    private var all: List<MediaSaver.Item> = emptyList()
+    private var shown: List<MediaSaver.Item> = emptyList()
+    private var filter = "all"
+    private var current: MediaSaver.Item? = null
+    private val cache = LruCache<String, Bitmap>(80)
+
+    private class Square(ctx: android.content.Context) : FrameLayout(ctx) {
+        override fun onMeasure(w: Int, h: Int) { super.onMeasure(w, w) }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        prefs = Prefs(this)
+        T.en = prefs.lang == "en"
+
+        val root = FrameLayout(this)
+        root.setBackgroundColor(C_BG)
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+
+        val head = hRow(this)
+        head.setPadding(dp(8), dp(8), dp(12), dp(6))
+        val back = label(this, "←", 24f, C_TEXT, true)
+        back.setPadding(dp(10), 0, dp(14), 0)
+        back.setOnClickListener { finish() }
+        head.addView(back)
+        title = label(this, T.t("GALERÍA", "GALLERY"), 18f, C_ACC, true)
+        head.addView(title, lp(0, WRAP).also { it.weight = 1f })
+        col.addView(head, lp(MATCH, WRAP))
+
+        filterRow = hRow(this)
+        val fs = hScroll(this, filterRow)
+        fs.setPadding(dp(10), 0, dp(10), dp(6))
+        col.addView(fs, lp(MATCH, WRAP))
+
+        val frame = FrameLayout(this)
+        grid = GridView(this)
+        grid.numColumns = 3
+        grid.horizontalSpacing = dp(3)
+        grid.verticalSpacing = dp(3)
+        grid.setPadding(dp(3), dp(3), dp(3), dp(3))
+        grid.clipToPadding = false
+        frame.addView(grid, FrameLayout.LayoutParams(MATCH, MATCH))
+        empty = label(this, T.t("Aún no hay fotos ni videos.\nToma uno con el obturador.", "No photos or videos yet.\nTake one with the shutter."), 14f, C_DIM)
+        empty.gravity = Gravity.CENTER
+        empty.visibility = View.GONE
+        frame.addView(empty, FrameLayout.LayoutParams(MATCH, MATCH))
+        col.addView(frame, lp(MATCH, 0).also { it.weight = 1f })
+        root.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
+
+        /* visor a pantalla completa */
+        viewer = FrameLayout(this)
+        viewer.setBackgroundColor(Color.BLACK)
+        viewer.visibility = View.GONE
+        viewerBody = FrameLayout(this)
+        viewer.addView(viewerBody, FrameLayout.LayoutParams(MATCH, MATCH))
+        root.addView(viewer, FrameLayout.LayoutParams(MATCH, MATCH))
+        setContentView(root)
+
+        grid.adapter = adapter
+        grid.setOnItemClickListener { _, _, pos, _ -> if (pos < shown.size) openItem(shown[pos]) }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (viewer.visibility == View.VISIBLE) closeViewer() else finish()
+            }
+        })
+    }
+
+    override fun onResume() {
+        super.onResume()
+        reload()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        io.shutdown()
+    }
+
+    private fun reload() {
+        io.execute {
+            val l = MediaSaver.list(this)
+            ui.post {
+                all = l
+                buildFilters()
+                applyFilter()
+            }
+        }
+    }
+
+    private fun buildFilters() {
+        filterRow.removeAllViews()
+        fun add(key: String, text: String) {
+            filterRow.addView(chip(this, text, filter == key) { filter = key; buildFilters(); applyFilter() }, lp(WRAP, WRAP, 0, 0, dp(6), 0))
+        }
+        add("all", T.t("TODAS", "ALL") + " · " + all.size)
+        add("photo", T.t("FOTOS", "PHOTOS") + " · " + all.count { !it.video })
+        add("video", "VIDEOS · " + all.count { it.video })
+        val ids = all.map { it.camId }.filter { it.isNotEmpty() }.distinct()
+        for (id in ids) {
+            val c = Cams.all.firstOrNull { it.id == id } ?: continue
+            add("cam:$id", (if (T.en) c.nameEn else c.name) + " · " + all.count { it.camId == id })
+        }
+    }
+
+    private fun applyFilter() {
+        shown = when {
+            filter == "photo" -> all.filter { !it.video }
+            filter == "video" -> all.filter { it.video }
+            filter.startsWith("cam:") -> all.filter { it.camId == filter.substring(4) }
+            else -> all
+        }
+        title.text = T.t("GALERÍA", "GALLERY") + "  ·  " + shown.size
+        empty.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
+        adapter.notifyDataSetChanged()
+    }
+
+    private val adapter = object : BaseAdapter() {
+        override fun getCount() = shown.size
+        override fun getItem(position: Int): Any = shown[position]
+        override fun getItemId(position: Int): Long = position.toLong()
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            val cell: Square
+            val img: ImageView
+            val tag: TextView
+            if (convertView == null) {
+                cell = Square(this@GalleryActivity)
+                cell.setBackgroundColor(C_CHIP)
+                img = ImageView(this@GalleryActivity)
+                img.scaleType = ImageView.ScaleType.CENTER_CROP
+                cell.addView(img, FrameLayout.LayoutParams(MATCH, MATCH))
+                tag = label(this@GalleryActivity, "", 10f, Color.WHITE, true)
+                tag.setBackgroundColor(0x99000000.toInt())
+                tag.setPadding(dp(4), dp(1), dp(4), dp(1))
+                cell.addView(tag, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.START))
+                cell.tag = arrayOf<View>(img, tag)
+            } else {
+                cell = convertView as Square
+            }
+            @Suppress("UNCHECKED_CAST")
+            val parts = cell.tag as Array<View>
+            val iv = parts[0] as ImageView
+            val tg = parts[1] as TextView
+            val it = shown[position]
+            val cam = Cams.all.firstOrNull { c -> c.id == it.camId }
+            tg.text = (if (it.video) "▶ " else "") + (cam?.name ?: "")
+            tg.visibility = if (tg.text.isEmpty()) View.GONE else View.VISIBLE
+            val key = it.uri.toString()
+            iv.tag = key
+            val hit = cache.get(key)
+            if (hit != null) {
+                iv.setImageBitmap(hit)
+            } else {
+                iv.setImageDrawable(null)
+                io.execute {
+                    val b = loadThumb(it)
+                    if (b != null) {
+                        cache.put(key, b)
+                        ui.post { if (iv.tag == key) iv.setImageBitmap(b) }
+                    }
+                }
+            }
+            return cell
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun loadThumb(it: MediaSaver.Item): Bitmap? {
+        return try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                contentResolver.loadThumbnail(it.uri, Size(320, 320), null)
+            } else {
+                val id = ContentUris.parseId(it.uri)
+                if (it.video) MediaStore.Video.Thumbnails.getThumbnail(contentResolver, id, MediaStore.Video.Thumbnails.MINI_KIND, null)
+                else MediaStore.Images.Thumbnails.getThumbnail(contentResolver, id, MediaStore.Images.Thumbnails.MINI_KIND, null)
+            }
+        } catch (e: Exception) { null }
+    }
+
+    /* ---------------------------------------------------------------- */
+    private fun openItem(it: MediaSaver.Item) {
+        current = it
+        viewerBody.removeAllViews()
+        if (it.video) {
+            val vv = VideoView(this)
+            val mc = MediaController(this)
+            mc.setAnchorView(vv)
+            vv.setMediaController(mc)
+            vv.setVideoURI(it.uri)
+            vv.setOnPreparedListener { mp -> mp.isLooping = true; vv.start() }
+            viewerBody.addView(vv, FrameLayout.LayoutParams(MATCH, MATCH, Gravity.CENTER))
+        } else {
+            val iv = ImageView(this)
+            iv.scaleType = ImageView.ScaleType.FIT_CENTER
+            viewerBody.addView(iv, FrameLayout.LayoutParams(MATCH, MATCH))
+            io.execute {
+                val b = decode(it)
+                ui.post { if (current === it && b != null) iv.setImageBitmap(b) }
+            }
+        }
+        /* barra de acciones */
+        val bar = hRow(this)
+        bar.setBackgroundColor(0x99000000.toInt())
+        bar.setPadding(dp(8), dp(8), dp(8), dp(8))
+        bar.addView(label(this, "✕", 22f, Color.WHITE, true).also { v -> v.setPadding(dp(12), dp(4), dp(12), dp(4)); v.setOnClickListener { closeViewer() } })
+        bar.addView(View(this), lp(0, 1).also { p -> p.weight = 1f })
+        if (!it.video) {
+            bar.addView(chip(this, T.t("EDITAR", "EDIT"), true) {
+                val i = Intent(this, EditorActivity::class.java)
+                i.data = it.uri
+                startActivity(i)
+            }, lp(WRAP, WRAP, 0, 0, dp(8), 0))
+        }
+        bar.addView(chip(this, T.t("COMPARTIR", "SHARE"), false) { share(it) }, lp(WRAP, WRAP, 0, 0, dp(8), 0))
+        bar.addView(chip(this, T.t("BORRAR", "DELETE"), false) { confirmDelete(it) })
+        viewerBody.addView(bar, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.TOP))
+        viewer.visibility = View.VISIBLE
+    }
+
+    private fun closeViewer() {
+        for (i in 0 until viewerBody.childCount) {
+            val v = viewerBody.getChildAt(i)
+            if (v is VideoView) v.stopPlayback()
+        }
+        viewerBody.removeAllViews()
+        viewer.visibility = View.GONE
+        current = null
+    }
+
+    private fun decode(it: MediaSaver.Item): Bitmap? {
+        return try {
+            val o = BitmapFactory.Options()
+            o.inJustDecodeBounds = true
+            contentResolver.openInputStream(it.uri)?.use { s -> BitmapFactory.decodeStream(s, null, o) }
+            var sample = 1
+            while (o.outWidth / sample > 2200 || o.outHeight / sample > 2200) sample *= 2
+            val o2 = BitmapFactory.Options()
+            o2.inSampleSize = sample
+            contentResolver.openInputStream(it.uri)?.use { s -> BitmapFactory.decodeStream(s, null, o2) }
+        } catch (e: Throwable) { null }
+    }
+
+    private fun share(it: MediaSaver.Item) {
+        val i = Intent(Intent.ACTION_SEND)
+        i.type = if (it.video) "video/mp4" else (if (it.name.endsWith(".png")) "image/png" else "image/jpeg")
+        i.putExtra(Intent.EXTRA_STREAM, it.uri)
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        startActivity(Intent.createChooser(i, T.t("Compartir", "Share")))
+    }
+
+    private fun confirmDelete(it: MediaSaver.Item) {
+        AlertDialog.Builder(this)
+            .setMessage(T.t("¿Borrar esto de la galería?", "Delete this from the gallery?"))
+            .setPositiveButton(T.t("Borrar", "Delete")) { _, _ ->
+                try {
+                    contentResolver.delete(it.uri, null, null)
+                    closeViewer()
+                    reload()
+                } catch (e: Exception) {
+                    Toast.makeText(this, T.t("No se pudo borrar", "Could not delete"), Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton(T.t("Cancelar", "Cancel"), null)
+            .show()
+    }
+}
