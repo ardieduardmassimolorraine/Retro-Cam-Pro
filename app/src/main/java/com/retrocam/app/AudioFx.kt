@@ -82,8 +82,10 @@ class AudioFx(private val prof: AudioProfile, level: Int, private val sr: Int) {
 
     /** Procesa n muestras en sitio. */
     fun process(buf: ShortArray, n: Int) {
-        val thr = Math.pow(10.0, (if (prof.agc) -24.0 else -12.0) / 20.0)
+        val thDb = if (prof.agc) -24.0 else -12.0
+        val kneeDb = if (prof.agc) 30.0 else 20.0
         val ratio = if (prof.agc) 3.0 else 2.0
+        val makeup = if (prof.agc) 2.4 else 1.43
         val attack = 1.0 - Math.exp(-1.0 / (.01 * sr))
         val release = Math.exp(-1.0 / (.3 * sr))
         val wow = prof.wow.toDouble()
@@ -100,13 +102,20 @@ class AudioFx(private val prof: AudioProfile, level: Int, private val sr: Int) {
             x = post.p(held)
             /* saturación */
             x = tanh(x * drive) / norm
-            /* compresor */
+            /* compresor de rodilla suave + ganancia de compensación (como el compresor del navegador) */
             val ax = abs(x)
             env = if (ax > env) env + (ax - env) * attack else env * release
-            if (env > thr) {
-                val g = (thr + (env - thr) / ratio) / env
-                x *= g
+            if (env > 1e-6) {
+                val xdb = 20.0 * Math.log10(env)
+                val over = xdb - thDb
+                val gdb = if (over <= 0.0) 0.0
+                    else if (over < kneeDb) (1.0 / ratio - 1.0) * over * over / (2.0 * kneeDb)
+                    else (1.0 / ratio - 1.0) * (over - kneeDb / 2.0)
+                x *= Math.pow(10.0, gdb / 20.0)
             }
+            x *= makeup
+            val axx = abs(x)
+            if (axx > .92) x = (if (x < 0) -1.0 else 1.0) * (.92 + .08 * tanh((axx - .92) / .08))
             /* wow: retardo modulado */
             if (wow > 0.0) {
                 wowBuf[wowW] = x

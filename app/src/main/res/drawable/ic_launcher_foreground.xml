@@ -1,18 +1,79 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <!-- cuerpo de la cámara -->
-    <path android:fillColor="#E8B06F"
-        android:pathData="M30,40 L40,40 L44,34 L64,34 L68,40 L78,40 Q82,40 82,44 L82,70 Q82,74 78,74 L30,74 Q26,74 26,70 L26,44 Q26,40 30,40 Z" />
-    <!-- lente -->
-    <path android:fillColor="#1A1410"
-        android:pathData="M54,57 m-13,0 a13,13 0 1,0 26,0 a13,13 0 1,0 -26,0" />
-    <path android:fillColor="#7A4B22"
-        android:pathData="M54,57 m-8.5,0 a8.5,8.5 0 1,0 17,0 a8.5,8.5 0 1,0 -17,0" />
-    <path android:fillColor="#E8B06F"
-        android:pathData="M51,54 m-2.4,0 a2.4,2.4 0 1,0 4.8,0 a2.4,2.4 0 1,0 -4.8,0" />
-    <!-- piloto -->
-    <path android:fillColor="#D8402E"
-        android:pathData="M72,46 m-2,0 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0" />
+    <group android:scaleX="0.92" android:scaleY="0.92" android:pivotX="54" android:pivotY="54">
+        <!-- sombra -->
+        <path android:fillColor="#55000000"
+            android:pathData="M25,77 L83,77 Q86,77 86,74 L86,73 L22,73 L22,74 Q22,77 25,77 Z" />
+        <!-- cuerpo crema -->
+        <path android:pathData="M30,40 L78,40 Q85,40 85,47 L85,69 Q85,76 78,76 L30,76 Q23,76 23,69 L23,47 Q23,40 30,40 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="0" android:startY="40" android:endX="0" android:endY="76">
+                    <item android:offset="0" android:color="#FFF6EAD2" />
+                    <item android:offset="0.55" android:color="#FFE2CFA6" />
+                    <item android:offset="1" android:color="#FFB9A27A" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <!-- banda de cuero -->
+        <path android:fillColor="#FF1C1613"
+            android:pathData="M23,56 L85,56 L85,69 Q85,76 78,76 L30,76 Q23,76 23,69 Z" />
+        <path android:fillColor="#33FFFFFF"
+            android:pathData="M23,56 L85,56 L85,57 L23,57 Z" />
+        <!-- joroba plateada: visor -->
+        <path android:pathData="M31,40 L35,33 Q36,32 38,32 L50,32 Q52,32 53,33 L56,40 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="0" android:startY="32" android:endX="0" android:endY="40">
+                    <item android:offset="0" android:color="#FFE9E9E6" />
+                    <item android:offset="1" android:color="#FF8C8C88" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <!-- ventana del flash -->
+        <path android:pathData="M62,35 L79,35 Q81,35 81,37 L81,40 L62,40 Z" android:fillColor="#FFFFF4C8" />
+        <path android:pathData="M64,36.4 L78,36.4 L78,38.4 L64,38.4 Z" android:fillColor="#66FFFFFF" />
+        <!-- franja arcoíris -->
+        <path android:pathData="M26,43.2 L38,43.2 L38,44.4 L26,44.4 Z" android:fillColor="#FFE5392D" />
+        <path android:pathData="M26,45 L38,45 L38,46.2 L26,46.2 Z" android:fillColor="#FFF2A33A" />
+        <path android:pathData="M26,46.8 L38,46.8 L38,48 L26,48 Z" android:fillColor="#FF5FB36A" />
+        <path android:pathData="M26,48.6 L38,48.6 L38,49.8 L26,49.8 Z" android:fillColor="#FF4C86C8" />
+        <!-- piloto -->
+        <path android:fillColor="#FFE5392D"
+            android:pathData="M78,46 m-2.4,0 a2.4,2.4 0 1,0 4.8,0 a2.4,2.4 0 1,0 -4.8,0" />
+        <!-- anillo de plata del objetivo -->
+        <path android:pathData="M54,58 m-17,0 a17,17 0 1,0 34,0 a17,17 0 1,0 -34,0">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="38" android:startY="42" android:endX="70" android:endY="74">
+                    <item android:offset="0" android:color="#FFF7F7F5" />
+                    <item android:offset="0.5" android:color="#FF9A9A96" />
+                    <item android:offset="1" android:color="#FF55554F" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:fillColor="#FF0C0B0B"
+            android:pathData="M54,58 m-14,0 a14,14 0 1,0 28,0 a14,14 0 1,0 -28,0" />
+        <path android:pathData="M54,58 m-11.4,0 a11.4,11.4 0 1,0 22.8,0 a11.4,11.4 0 1,0 -22.8,0">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="radial" android:centerX="50" android:centerY="53" android:gradientRadius="20">
+                    <item android:offset="0" android:color="#FF6E9BD0" />
+                    <item android:offset="0.45" android:color="#FF264769" />
+                    <item android:offset="1" android:color="#FF081018" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:fillColor="#FF0A121C"
+            android:pathData="M54,58 m-6.2,0 a6.2,6.2 0 1,0 12.4,0 a6.2,6.2 0 1,0 -12.4,0" />
+        <path android:fillColor="#FF3A2A5E" android:fillAlpha="0.55"
+            android:pathData="M54,58 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+        <!-- brillos del cristal -->
+        <path android:fillColor="#E6FFFFFF"
+            android:pathData="M49.2,52.4 m-2.4,0 a2.4,1.6 -35 1,0 4.8,0 a2.4,1.6 -35 1,0 -4.8,0" />
+        <path android:fillColor="#80FFFFFF"
+            android:pathData="M58.6,63.4 m-1.2,0 a1.2,1.2 0 1,0 2.4,0 a1.2,1.2 0 1,0 -2.4,0" />
+        <!-- botón disparador -->
+        <path android:fillColor="#FFC9B07E"
+            android:pathData="M72,30 L76,30 L76,32 L72,32 Z" />
+    </group>
 </vector>

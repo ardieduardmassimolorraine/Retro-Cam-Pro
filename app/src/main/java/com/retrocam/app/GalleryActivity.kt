@@ -288,7 +288,7 @@ class GalleryActivity : AppCompatActivity() {
         val info = label(this, "${curIdx + 1} / ${shown.size}" + (if (cam0 != null) "  ·  " + (if (T.en) cam0.nameEn else cam0.name) else ""), 12f, Color.WHITE, true)
         info.gravity = Gravity.CENTER
         bar.addView(info, lp(0, WRAP).also { p -> p.weight = 1f })
-        if (!it.video) {
+        run {
             bar.addView(chip(this, T.t("EDITAR", "EDIT"), true) {
                 val i = Intent(this, EditorActivity::class.java)
                 i.data = it.uri

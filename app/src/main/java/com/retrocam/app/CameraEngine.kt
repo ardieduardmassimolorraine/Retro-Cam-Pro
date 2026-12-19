@@ -35,6 +35,8 @@ class CameraEngine(private val act: AppCompatActivity, private val prefs: Prefs)
     interface Listener {
         fun onFrame(bmp: Bitmap, land: Boolean)
         fun onCameraState(ok: Boolean, hasFlash: Boolean, msg: String?)
+        /** Ángulo del teléfono ajustado a 0/90/180/270 (para girar solo el visor y los botones). */
+        fun onDeviceAngle(angle: Int) {}
     }
 
     var listener: Listener? = null
@@ -42,6 +44,7 @@ class CameraEngine(private val act: AppCompatActivity, private val prefs: Prefs)
     @Volatile var cam: Cam = Cams.byId(prefs.camId)
     @Volatile var zoom = 1f
     @Volatile var front = prefs.front
+    @Volatile var deviceAngle = 0
     @Volatile var lastLand = false
         private set
 
@@ -69,6 +72,8 @@ class CameraEngine(private val act: AppCompatActivity, private val prefs: Prefs)
     private val orient = object : OrientationEventListener(act) {
         override fun onOrientationChanged(o: Int) {
             if (o == ORIENTATION_UNKNOWN) return
+            val snap = (((o + 45) / 90) % 4) * 90
+            if (snap != deviceAngle) { deviceAngle = snap; listener?.onDeviceAngle(snap) }
             val r = when (o) {
                 in 45..134 -> Surface.ROTATION_270
                 in 135..224 -> Surface.ROTATION_180
