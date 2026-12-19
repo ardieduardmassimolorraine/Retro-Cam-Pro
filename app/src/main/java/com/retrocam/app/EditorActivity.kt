@@ -158,7 +158,7 @@ class EditorActivity : AppCompatActivity() {
                 if (fromUser && durMs > 0) {
                     posMs = durMs * p / 1000
                     updateTime()
-                    try { mp?.seekTo(posMs.toInt(), MediaPlayer.SEEK_CLOSEST) } catch (e: Exception) { }
+                    try { mp?.seekTo(posMs, MediaPlayer.SEEK_CLOSEST) } catch (e: Exception) { }
                 }
             }
             override fun onStartTrackingTouch(s: SeekBar?) { stopPlay() }
@@ -361,13 +361,13 @@ class EditorActivity : AppCompatActivity() {
             m.setVolume(0f, 0f)
             m.setOnPreparedListener {
                 tvSurface?.let { sf -> try { m.setSurface(sf) } catch (e: Exception) { } }
-                m.seekTo(0, MediaPlayer.SEEK_CLOSEST)
+                m.seekTo(0L, MediaPlayer.SEEK_CLOSEST)
             }
             m.setOnSeekCompleteListener { ui.postDelayed({ if (!playing) grabAndRender() }, 70) }
             m.setOnCompletionListener {
                 stopPlay()
                 posMs = 0; seek.progress = 0; updateTime()
-                try { m.seekTo(0, MediaPlayer.SEEK_CLOSEST) } catch (e: Exception) { }
+                try { m.seekTo(0L, MediaPlayer.SEEK_CLOSEST) } catch (e: Exception) { }
             }
             m.setOnErrorListener { _, _, _ ->
                 stopPlay()
@@ -464,7 +464,7 @@ class EditorActivity : AppCompatActivity() {
         if (!isVideo) return
         if (playing) { stopPlay(); return }
         try {
-            if (posMs >= durMs - 100) { m.seekTo(0, MediaPlayer.SEEK_CLOSEST); posMs = 0 }
+            if (posMs >= durMs - 100) { m.seekTo(0L, MediaPlayer.SEEK_CLOSEST); posMs = 0 }
             m.start()
             playing = true
             playBtn.text = "❚❚"
