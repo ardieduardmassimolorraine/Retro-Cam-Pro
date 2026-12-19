@@ -58,7 +58,7 @@ class EditorActivity : AppCompatActivity() {
         back.setPadding(dp(10), 0, dp(14), 0)
         back.setOnClickListener { finish() }
         head.addView(back)
-        head.addView(label(this, T.t("EDITOR RETRO", "RETRO EDITOR"), 17f, C_ACC, true), lp(0, WRAP).also { it.weight = 1f })
+        head.addView(label(this, T.t("EDITOR RETRO", "RETRO EDITOR"), 17f, C_TEXT, true), lp(0, WRAP).also { it.weight = 1f })
         head.addView(chip(this, T.t("IMPORTAR", "IMPORT"), false) { picker.launch("image/*") }, lp(WRAP, WRAP, 0, 0, dp(6), 0))
         head.addView(chip(this, T.t("GUARDAR", "SAVE"), true) { save() })
         col.addView(head, lp(MATCH, WRAP))

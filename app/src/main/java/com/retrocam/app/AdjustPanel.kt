@@ -45,7 +45,7 @@ class AdjustPanel(
 
     private fun build() {
         root.removeAllViews()
-        root.addView(label(ctx, T.t("AJUSTES RÁPIDOS", "QUICK ADJUST"), 12f, C_ACC, true))
+        root.addView(label(ctx, T.t("AJUSTES RÁPIDOS", "QUICK ADJUST"), 12f, C_TEXT, true))
 
         val rowP = hRow(ctx)
         for (p in BuiltinPresets.all) {

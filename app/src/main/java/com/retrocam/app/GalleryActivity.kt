@@ -68,7 +68,7 @@ class GalleryActivity : AppCompatActivity() {
         back.setPadding(dp(10), 0, dp(14), 0)
         back.setOnClickListener { finish() }
         head.addView(back)
-        title = label(this, T.t("GALERÍA", "GALLERY"), 18f, C_ACC, true)
+        title = label(this, T.t("GALERÍA", "GALLERY"), 18f, C_TEXT, true)
         head.addView(title, lp(0, WRAP).also { it.weight = 1f })
         col.addView(head, lp(MATCH, WRAP))
 

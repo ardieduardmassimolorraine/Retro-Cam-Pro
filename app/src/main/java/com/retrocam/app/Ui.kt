@@ -13,13 +13,18 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 
-const val C_BG = 0xFF0B0B0D.toInt()
-const val C_PANEL = 0xFF17171B.toInt()
-const val C_CHIP = 0xFF26262C.toInt()
-const val C_TEXT = 0xFFEDE8DC.toInt()
-const val C_DIM = 0xFF9A958A.toInt()
-const val C_ACC = 0xFFE8B06F.toInt()
-const val C_REC = 0xFFE5392D.toInt()
+const val C_BG = 0xFF0B0B0E.toInt()
+const val C_PANEL = 0xF70E0E12.toInt()
+const val C_CHIP = 0x14FFFFFF
+const val C_TEXT = 0xFFF4F3EF.toInt()
+const val C_DIM = 0xFF9BA0AA.toInt()
+const val C_ACC = 0xFF9CB4D8.toInt()
+const val C_REC = 0xFFFF4B4B.toInt()
+const val C_GLASS = 0x0FFFFFFF
+const val C_GLASS2 = 0x1FFFFFFF
+const val C_LINE = 0x17FFFFFF
+const val C_LINE2 = 0x2EFFFFFF
+const val C_GREEN = 0xFF5FD08A.toInt()
 
 fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density + .5f).toInt()
 
@@ -40,14 +45,27 @@ fun label(ctx: Context, text: String, sp: Float = 13f, color: Int = C_TEXT, bold
     return t
 }
 
-/** Botón-píldora de texto. */
-fun chip(ctx: Context, text: String, selected: Boolean, accent: Int = C_ACC, onClick: () -> Unit): TextView {
-    val t = label(ctx, text, 12f, if (selected) Color.BLACK else C_TEXT, true)
+/** Botón-píldora de texto (estilo cristal de la versión web). Seleccionado: fondo claro o color de la cámara. */
+fun chip(ctx: Context, text: String, selected: Boolean, accent: Int = C_TEXT, onClick: () -> Unit): TextView {
+    val t = label(ctx, text, 11f, if (selected) 0xFF0B0B0E.toInt() else C_DIM, true)
+    t.letterSpacing = .05f
     t.gravity = Gravity.CENTER
-    t.setPadding(ctx.dp(12), ctx.dp(7), ctx.dp(12), ctx.dp(7))
-    t.background = roundBg(if (selected) accent else C_CHIP, 16, ctx)
+    t.setPadding(ctx.dp(13), ctx.dp(8), ctx.dp(13), ctx.dp(8))
+    t.background = if (selected) roundBg(accent, 100, ctx, accent, 1) else roundBg(C_GLASS, 100, ctx, C_LINE, 1)
     t.setOnClickListener { onClick() }
     return t
+}
+
+/** Fondo de cristal redondeado. */
+fun glass(ctx: Context, radiusDp: Int = 100, fill: Int = C_GLASS, stroke: Int = C_LINE): GradientDrawable =
+    roundBg(fill, radiusDp, ctx, stroke, 1)
+
+fun icon(ctx: Context, res: Int, sizeDp: Int = 20, color: Int = C_TEXT): android.widget.ImageView {
+    val v = android.widget.ImageView(ctx)
+    v.setImageResource(res)
+    v.setColorFilter(color)
+    v.layoutParams = ViewGroup.LayoutParams(ctx.dp(sizeDp), ctx.dp(sizeDp))
+    return v
 }
 
 fun lp(w: Int, h: Int, l: Int = 0, t: Int = 0, r: Int = 0, b: Int = 0): LinearLayout.LayoutParams {
