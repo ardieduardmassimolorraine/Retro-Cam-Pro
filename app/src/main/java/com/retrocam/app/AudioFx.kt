@@ -83,9 +83,14 @@ class AudioFx(private val prof: AudioProfile, level: Int, private val sr: Int) {
     /** Procesa n muestras en sitio. */
     fun process(buf: ShortArray, n: Int) {
         val thDb = if (prof.agc) -24.0 else -12.0
-        val kneeDb = if (prof.agc) 30.0 else 20.0
-        val ratio = if (prof.agc) 3.0 else 2.0
-        val makeup = if (prof.agc) 2.4 else 1.43
+        val kneeW = if (prof.agc) 30.0 else 20.0
+        val slope = if (prof.agc) 1.0 / 3.0 else 1.0 / 2.0
+        val linT = Math.pow(10.0, thDb / 20.0)
+        val kneeDb = thDb + kneeW
+        val kneeT = Math.pow(10.0, kneeDb / 20.0)
+        val kK = -Math.log(slope) / (kneeT - linT)
+        val yKneeDb = 20.0 * Math.log10(linT + (1.0 - Math.exp(-kK * (kneeT - linT))) / kK)
+        val makeup = if (prof.agc) 1.152 else 1.051
         val attack = 1.0 - Math.exp(-1.0 / (.01 * sr))
         val release = Math.exp(-1.0 / (.3 * sr))
         val wow = prof.wow.toDouble()
@@ -102,20 +107,15 @@ class AudioFx(private val prof: AudioProfile, level: Int, private val sr: Int) {
             x = post.p(held)
             /* saturación */
             x = tanh(x * drive) / norm
-            /* compresor de rodilla suave + ganancia de compensación (como el compresor del navegador) */
+            /* compresor: misma curva de saturación exponencial que el compresor del navegador (web) */
             val ax = abs(x)
             env = if (ax > env) env + (ax - env) * attack else env * release
-            if (env > 1e-6) {
-                val xdb = 20.0 * Math.log10(env)
-                val over = xdb - thDb
-                val gdb = if (over <= 0.0) 0.0
-                    else if (over < kneeDb) (1.0 / ratio - 1.0) * over * over / (2.0 * kneeDb)
-                    else (1.0 / ratio - 1.0) * (over - kneeDb / 2.0)
-                x *= Math.pow(10.0, gdb / 20.0)
+            if (env > linT) {
+                val sat = if (env < kneeT) linT + (1.0 - Math.exp(-kK * (env - linT))) / kK
+                          else Math.pow(10.0, (yKneeDb + slope * (20.0 * Math.log10(env) - kneeDb)) / 20.0)
+                x *= sat / env
             }
             x *= makeup
-            val axx = abs(x)
-            if (axx > .92) x = (if (x < 0) -1.0 else 1.0) * (.92 + .08 * tanh((axx - .92) / .08))
             /* wow: retardo modulado */
             if (wow > 0.0) {
                 wowBuf[wowW] = x

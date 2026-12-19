@@ -241,7 +241,7 @@ class VideoExporter(
     }
 
     /** Decodifica la pista de audio a PCM mono 16 bits y la remuestrea a 44100 Hz (aplica la velocidad). */
-    private fun decodeAudio(): ShortArray? {
+    fun decodeAudio(): ShortArray? {
         val ex = MediaExtractor()
         var dec: MediaCodec? = null
         try {
