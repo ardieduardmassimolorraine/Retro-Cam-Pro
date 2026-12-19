@@ -52,6 +52,7 @@ class GalleryActivity : AppCompatActivity() {
     /** Contenedor que detecta el deslizamiento horizontal del dedo (siguiente / anterior). */
     private class SwipeLayout(ctx: android.content.Context) : FrameLayout(ctx) {
         var onSwipe: ((Int) -> Unit)? = null
+        var blocked: (() -> Boolean)? = null
         private var dx0 = 0f
         private var dy0 = 0f
         private var swiping = false
@@ -59,6 +60,7 @@ class GalleryActivity : AppCompatActivity() {
         private val minDist = 70f * ctx.resources.displayMetrics.density
 
         override fun onInterceptTouchEvent(e: android.view.MotionEvent): Boolean {
+            if (e.pointerCount > 1 || blocked?.invoke() == true) { swiping = false; return false }
             when (e.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> { dx0 = e.x; dy0 = e.y; swiping = false }
                 android.view.MotionEvent.ACTION_MOVE -> {
@@ -262,6 +264,7 @@ class GalleryActivity : AppCompatActivity() {
     private fun openItem(it: MediaSaver.Item) {
         current = it
         viewerBody.removeAllViews()
+        viewerBody.blocked = null
         if (it.video) {
             val vv = VideoView(this)
             val mc = MediaController(this)
@@ -271,8 +274,8 @@ class GalleryActivity : AppCompatActivity() {
             vv.setOnPreparedListener { mp -> mp.isLooping = true; vv.start() }
             viewerBody.addView(vv, FrameLayout.LayoutParams(MATCH, MATCH, Gravity.CENTER))
         } else {
-            val iv = ImageView(this)
-            iv.scaleType = ImageView.ScaleType.FIT_CENTER
+            val iv = ZoomImageView(this)
+            viewerBody.blocked = { iv.zoomed }
             viewerBody.addView(iv, FrameLayout.LayoutParams(MATCH, MATCH))
             io.execute {
                 val b = decode(it)

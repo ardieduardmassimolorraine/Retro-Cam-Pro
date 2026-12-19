@@ -41,6 +41,9 @@ class Prefs(ctx: Context) {
     var dateStamp: Boolean
         get() = sp.getBoolean("dateStamp", false)
         set(v) { sp.edit().putBoolean("dateStamp", v).apply() }
+    var autoZoom: Boolean
+        get() = sp.getBoolean("autoZoom", false)
+        set(v) { sp.edit().putBoolean("autoZoom", v).apply() }
     var grid: Boolean
         get() = sp.getBoolean("grid", false)
         set(v) { sp.edit().putBoolean("grid", v).apply() }
@@ -123,5 +126,5 @@ object BuiltinPresets {
 
 val CATS = listOf(
     "all" to ("TODAS" to "ALL"), "old" to ("ANTIGUAS" to "VINTAGE"), "found" to ("ENCONTRADAS" to "FOUND"),
-    "video" to ("VIDEO" to "VIDEO"), "foto" to ("FOTO" to "PHOTO"), "cel" to ("CELULAR" to "PHONE"), "film" to ("PELÍCULA" to "FILM")
+    "video" to ("VIDEO" to "VIDEO"), "foto" to ("FOTO" to "PHOTO"), "cel" to ("CELULAR" to "PHONE"), "film" to ("PELÍCULA" to "FILM"), "terror" to ("TERROR" to "HORROR")
 )

@@ -334,7 +334,7 @@ class VideoExporter(
         ae.start()
         var outFmt: MediaFormat? = null
         try {
-            val fxa = AudioFx(cam.audio, fx.level, sampleRate)
+            val fxa = AudioFx(cam, fx.level, sampleRate)
             val info = MediaCodec.BufferInfo()
             var off = 0
             var eosSent = false

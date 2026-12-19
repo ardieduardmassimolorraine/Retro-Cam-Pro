@@ -56,6 +56,7 @@ class EditorActivity : AppCompatActivity() {
     private val fx = Fx()
     private var cam: Cam = Cams.all[0]
     private var tab = "cams"
+    private var edCat = "all"
 
     /* foto */
     private var src: Bitmap? = null
@@ -178,7 +179,7 @@ class EditorActivity : AppCompatActivity() {
         bottom.addView(tabRow, lp(MATCH, WRAP, 0, 0, 0, dp(10)))
         panel = LinearLayout(this)
         panel.orientation = LinearLayout.VERTICAL
-        bottom.addView(panel, lp(MATCH, dp(112)))
+        bottom.addView(panel, lp(MATCH, dp(150)))
         col.addView(bottom, lp(MATCH, WRAP))
         setContentView(col)
         buildTabs()
@@ -219,27 +220,26 @@ class EditorActivity : AppCompatActivity() {
         panel.removeAllViews()
         when (tab) {
             "cams" -> {
+                val cr = hRow(this)
+                for ((k, v) in CATS) {
+                    cr.addView(chip(this, T.t(v.first, v.second), edCat == k, cam.sw) { edCat = k; buildPanel() }, lp(WRAP, WRAP, 0, 0, dp(6), 0))
+                }
+                panel.addView(hScroll(this, cr), lp(MATCH, WRAP, 0, 0, 0, dp(8)))
                 camRow = hRow(this)
-                for (c in Cams.all) {
+                for (c in Cams.all.filter { edCat == "all" || it.cat == edCat }) {
                     val box = LinearLayout(this)
                     box.orientation = LinearLayout.VERTICAL
                     box.gravity = Gravity.CENTER_HORIZONTAL
                     val sel = c.id == cam.id
-                    val sq = FrameLayout(this)
-                    val g = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(mixC(c.sw, 0xFFFFFFFF.toInt(), .22f), c.sw, mixC(c.sw, 0xFF000000.toInt(), .45f)))
-                    g.cornerRadius = dp(12).toFloat()
-                    if (sel) g.setStroke(dp(2), 0xFFF4F3EF.toInt()) else g.setStroke(dp(1), C_LINE2)
-                    sq.background = g
-                    val mpT = label(this, c.mp, 10f, 0xE6FFFFFF.toInt(), true)
-                    mpT.typeface = android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD)
-                    mpT.setShadowLayer(3f, 0f, 1f, 0xAA000000.toInt())
-                    sq.addView(mpT, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
-                    box.addView(sq, lp(dp(60), dp(60)))
+                    val art = CamArtView(this, c, 12)
+                    art.selectedArt = sel
+                    box.addView(art, lp(dp(74), dp(58)))
                     val n = label(this, if (T.en) c.nameEn else c.name, 9.5f, if (sel) C_TEXT else C_DIM, sel)
                     n.setSingleLine(true)
                     n.ellipsize = android.text.TextUtils.TruncateAt.END
                     n.gravity = Gravity.CENTER
-                    box.addView(n, lp(dp(66), WRAP, 0, dp(5), 0, 0))
+                    box.addView(n, lp(dp(74), WRAP, 0, dp(4), 0, 0))
+                    box.tag = c.id
                     box.setOnClickListener {
                         cam = c
                         prefs.camId = c.id
@@ -248,10 +248,10 @@ class EditorActivity : AppCompatActivity() {
                     }
                     camRow.addView(box, lp(WRAP, WRAP, 0, 0, dp(9), 0))
                 }
-                                val hs = hScroll(this, camRow)
+                val hs = hScroll(this, camRow)
                 panel.addView(hs, lp(MATCH, WRAP))
                 hs.post {
-                    for (i in 0 until camRow.childCount) if (Cams.all[i].id == cam.id) { hs.scrollTo(Math.max(0, camRow.getChildAt(i).left - dp(120)), 0); break }
+                    for (i in 0 until camRow.childCount) if ((camRow.getChildAt(i) as View).tag == cam.id) { hs.scrollTo(Math.max(0, camRow.getChildAt(i).left - dp(120)), 0); break }
                 }
             }
             "lvl" -> {
@@ -489,7 +489,7 @@ class EditorActivity : AppCompatActivity() {
         val c = cam; val lv = fx.level; val uri = videoUri
         audioExec.execute {
             val out = raw.copyOf()
-            val f = AudioFx(c.audio, lv, 44100)
+            val f = AudioFx(c, lv, 44100)
             var o = 0
             val blk = ShortArray(2048)
             while (o < out.size) {

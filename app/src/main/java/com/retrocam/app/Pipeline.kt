@@ -33,9 +33,9 @@ class Fx(
 )
 
 object Lvl {
-    fun res(l: Int) = when (l) { 1 -> 1.4f; 3 -> .88f; else -> 1.15f }
-    fun blk(l: Int) = when (l) { 1 -> .6f; 3 -> 1.2f; else -> .85f }
-    fun noise(l: Int) = when (l) { 1 -> .25f; 3 -> .58f; else -> .38f }
+    fun res(l: Int) = when (l) { 1 -> 1.6f; 3 -> .66f; else -> 1.12f }
+    fun blk(l: Int) = when (l) { 1 -> .3f; 3 -> 1.9f; else -> .85f }
+    fun noise(l: Int) = when (l) { 1 -> .14f; 3 -> .95f; else -> .38f }
 }
 
 private val GB_BAYER = intArrayOf(0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)
