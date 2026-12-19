@@ -74,7 +74,8 @@ class VideoExporter(
             if (cancelled()) return Result(null, "cancel")
 
             /* ---- codificador de video ---- */
-            vo = MediaSaver.createVideo(ctx, cam.id) ?: return Result(null, "archivo")
+            val vo2 = MediaSaver.createVideo(ctx, cam.id) ?: return Result(null, "archivo")
+            vo = vo2
             val vf = MediaFormat.createVideoFormat("video/avc", W, H)
             vf.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
             vf.setInteger(MediaFormat.KEY_BIT_RATE, Math.max(700_000, (W * H * fps * .32f).toInt()))
@@ -84,8 +85,8 @@ class VideoExporter(
             ve.configure(vf, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             ve.start()
             venc = ve
-            val mux: MediaMuxer = if (vo.pfd != null) MediaMuxer(vo.pfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-                    else MediaMuxer(vo.file!!.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val mux: MediaMuxer = if (vo2.pfd != null) MediaMuxer(vo2.pfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                    else MediaMuxer(vo2.file!!.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             muxer = mux
             val aFmt: MediaFormat? = audioFormat
 
@@ -197,7 +198,7 @@ class VideoExporter(
             ok = started && written > 0
             try { if (started) mux.stop() } catch (e: Exception) { ok = false }
             progress(1f)
-            return Result(if (ok) vo.uri ?: vo.file?.let { Uri.fromFile(it) } else null, if (ok) null else "mux")
+            return Result(if (ok) vo2.uri ?: vo2.file?.let { Uri.fromFile(it) } else null, if (ok) null else "mux")
         } catch (e: Throwable) {
             return Result(null, e.message ?: e.javaClass.simpleName)
         } finally {
