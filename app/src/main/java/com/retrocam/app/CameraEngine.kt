@@ -158,7 +158,6 @@ class CameraEngine(private val act: AppCompatActivity, private val prefs: Prefs)
     }
 
     fun switchCamera() {
-        if (recorder != null) return
         front = !front
         prefs.front = front
         bind()

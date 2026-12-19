@@ -38,7 +38,8 @@ class GalleryActivity : AppCompatActivity() {
     private lateinit var title: TextView
     private lateinit var empty: TextView
     private lateinit var viewer: FrameLayout
-    private lateinit var viewerBody: FrameLayout
+    private lateinit var viewerBody: SwipeLayout
+    private var curIdx = 0
 
     private val io = Executors.newFixedThreadPool(3)
     private val ui = Handler(Looper.getMainLooper())
@@ -47,6 +48,41 @@ class GalleryActivity : AppCompatActivity() {
     private var filter = "all"
     private var current: MediaSaver.Item? = null
     private val cache = LruCache<String, Bitmap>(80)
+
+    /** Contenedor que detecta el deslizamiento horizontal del dedo (siguiente / anterior). */
+    private class SwipeLayout(ctx: android.content.Context) : FrameLayout(ctx) {
+        var onSwipe: ((Int) -> Unit)? = null
+        private var dx0 = 0f
+        private var dy0 = 0f
+        private var swiping = false
+        private val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop * 2
+        private val minDist = 70f * ctx.resources.displayMetrics.density
+
+        override fun onInterceptTouchEvent(e: android.view.MotionEvent): Boolean {
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { dx0 = e.x; dy0 = e.y; swiping = false }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dx = e.x - dx0
+                    val dy = e.y - dy0
+                    if (Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy) * 1.6f) swiping = true
+                }
+            }
+            return swiping
+        }
+
+        override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> return true
+                android.view.MotionEvent.ACTION_UP -> {
+                    val dx = e.x - dx0
+                    if (swiping && Math.abs(dx) > minDist) onSwipe?.invoke(if (dx < 0) 1 else -1)
+                    swiping = false
+                }
+                android.view.MotionEvent.ACTION_CANCEL -> swiping = false
+            }
+            return true
+        }
+    }
 
     private class Square(ctx: android.content.Context) : FrameLayout(ctx) {
         override fun onMeasure(w: Int, h: Int) { super.onMeasure(w, w) }
@@ -96,13 +132,14 @@ class GalleryActivity : AppCompatActivity() {
         viewer = FrameLayout(this)
         viewer.setBackgroundColor(Color.BLACK)
         viewer.visibility = View.GONE
-        viewerBody = FrameLayout(this)
+        viewerBody = SwipeLayout(this)
+        viewerBody.onSwipe = { d -> step(d) }
         viewer.addView(viewerBody, FrameLayout.LayoutParams(MATCH, MATCH))
         root.addView(viewer, FrameLayout.LayoutParams(MATCH, MATCH))
         setContentView(root)
 
         grid.adapter = adapter
-        grid.setOnItemClickListener { _, _, pos, _ -> if (pos < shown.size) openItem(shown[pos]) }
+        grid.setOnItemClickListener { _, _, pos, _ -> if (pos < shown.size) { curIdx = pos; openItem(shown[pos]) } }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -247,7 +284,10 @@ class GalleryActivity : AppCompatActivity() {
         bar.setBackgroundColor(0x99000000.toInt())
         bar.setPadding(dp(8), dp(8), dp(8), dp(8))
         bar.addView(label(this, "✕", 22f, Color.WHITE, true).also { v -> v.setPadding(dp(12), dp(4), dp(12), dp(4)); v.setOnClickListener { closeViewer() } })
-        bar.addView(View(this), lp(0, 1).also { p -> p.weight = 1f })
+        val cam0 = Cams.all.firstOrNull { c -> c.id == it.camId }
+        val info = label(this, "${curIdx + 1} / ${shown.size}" + (if (cam0 != null) "  ·  " + (if (T.en) cam0.nameEn else cam0.name) else ""), 12f, Color.WHITE, true)
+        info.gravity = Gravity.CENTER
+        bar.addView(info, lp(0, WRAP).also { p -> p.weight = 1f })
         if (!it.video) {
             bar.addView(chip(this, T.t("EDITAR", "EDIT"), true) {
                 val i = Intent(this, EditorActivity::class.java)
@@ -258,7 +298,33 @@ class GalleryActivity : AppCompatActivity() {
         bar.addView(chip(this, T.t("COMPARTIR", "SHARE"), false) { share(it) }, lp(WRAP, WRAP, 0, 0, dp(8), 0))
         bar.addView(chip(this, T.t("BORRAR", "DELETE"), false) { confirmDelete(it) })
         viewerBody.addView(bar, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.TOP))
+        if (shown.size > 1) {
+            if (curIdx > 0) {
+                val l = label(this, "‹", 30f, Color.WHITE)
+                l.gravity = Gravity.CENTER
+                l.background = roundBg(0x66000000, 24, this)
+                l.setOnClickListener { step(-1) }
+                viewerBody.addView(l, FrameLayout.LayoutParams(dp(44), dp(60), Gravity.START or Gravity.CENTER_VERTICAL).also { p -> p.setMargins(dp(6), 0, 0, 0) })
+            }
+            if (curIdx < shown.size - 1) {
+                val r = label(this, "›", 30f, Color.WHITE)
+                r.gravity = Gravity.CENTER
+                r.background = roundBg(0x66000000, 24, this)
+                r.setOnClickListener { step(1) }
+                viewerBody.addView(r, FrameLayout.LayoutParams(dp(44), dp(60), Gravity.END or Gravity.CENTER_VERTICAL).also { p -> p.setMargins(0, 0, dp(6), 0) })
+            }
+        }
         viewer.visibility = View.VISIBLE
+    }
+
+    private fun step(d: Int) {
+        val n = curIdx + d
+        if (n < 0 || n >= shown.size) return
+        curIdx = n
+        openItem(shown[n])
+        viewerBody.translationX = if (d > 0) viewerBody.width * .35f else -viewerBody.width * .35f
+        viewerBody.alpha = .3f
+        viewerBody.animate().translationX(0f).alpha(1f).setDuration(200).start()
     }
 
     private fun closeViewer() {
