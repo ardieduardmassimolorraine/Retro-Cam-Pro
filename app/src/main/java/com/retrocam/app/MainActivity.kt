@@ -57,9 +57,8 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
     private lateinit var flashLabel: TextView
     private lateinit var flashChip: LinearLayout
     private lateinit var zoomChip: TextView
-    private lateinit var azBtn: TextView
     private lateinit var cardView: FrameLayout
-    private var azT = 0f
+    private var zoomAnim: android.animation.ValueAnimator? = null
     private lateinit var flashBadge: TextView
     private lateinit var recPill: TextView
     private lateinit var zoomHud: TextView
@@ -132,6 +131,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         engine.fx.ev = prefs.ev
         engine.fx.adj.set(prefs.loadAdj())
         engine.fx.extraNoise = prefs.extraNoise
+        engine.fx.errLevel = prefs.errLevel
         buildUi()
         applyCam(engine.cam, false)
         refreshTop()
@@ -141,14 +141,14 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
 
     override fun onResume() {
         super.onResume()
-        if (prefs.autoZoom) { ui.removeCallbacks(azTick); ui.post(azTick) }
         if (hasCameraPerm()) startCamera() else permBox.visibility = View.VISIBLE
     }
 
     override fun onPause() {
         super.onPause()
-        ui.removeCallbacks(azTick)
+        zoomAnim?.cancel()
         if (engine.isRecording) stopVideo()
+        engine.setTorch(false)
         engine.stop()
         cameraStarted = false
     }
@@ -215,6 +215,8 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
             if (!ok) {
                 Toast.makeText(this, T.t("No se pudo abrir la cámara", "Could not open the camera") + (if (msg != null) ": $msg" else ""), Toast.LENGTH_LONG).show()
                 cameraStarted = false
+            } else {
+                applyTorch()
             }
             refreshTop()
         }
@@ -280,7 +282,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
                 engine.switchCamera()
                 engine.resetGhost()
                 refreshTop()
-                if (engine.isRecording) ui.postDelayed({ applyTorch() }, 700)
+                ui.postDelayed({ applyTorch() }, 700)
             }
         }
         rotViews.add(gal); rotViews.add(flip)
@@ -412,13 +414,6 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         whiteFlash.visibility = View.GONE
         card.addView(whiteFlash, FrameLayout.LayoutParams(MATCH, MATCH))
 
-        azBtn = label(this, "⤢ AUTO", 10.5f, C_TEXT, true)
-        azBtn.letterSpacing = .06f
-        azBtn.setPadding(dp(11), dp(6), dp(11), dp(6))
-        azBtn.setOnClickListener { setAutoZoom(!prefs.autoZoom) }
-        card.addView(azBtn, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END).also { it.setMargins(0, dp(42), dp(10), 0) })
-        paintAz()
-        rotViews.add(azBtn)
         rotViews.add(flashBadge); rotViews.add(recPill); rotViews.add(zoomHud); rotViews.add(countTxt)
 
         val scale = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -579,14 +574,14 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         /* --- cámaras --- */
         emuBox = LinearLayout(this)
         emuBox.orientation = LinearLayout.VERTICAL
-        emuBox.setPadding(0, dp(12), 0, 0)
+        emuBox.setPadding(0, dp(6), 0, 0)
         catRow = hRow(this)
         val cs = hScroll(this, catRow)
-        cs.setPadding(dp(16), dp(2), dp(16), dp(10))
+        cs.setPadding(dp(16), dp(2), dp(16), dp(8))
         emuBox.addView(cs, lp(MATCH, WRAP))
         emuRow = hRow(this)
         emuScroll = hScroll(this, emuRow)
-        emuScroll.setPadding(dp(16), 0, dp(16), dp(6))
+        emuScroll.setPadding(dp(16), 0, dp(16), dp(2))
         emuScroll.clipToPadding = false
         emuBox.addView(emuScroll, lp(MATCH, WRAP))
         emuBox.visibility = View.GONE
@@ -730,23 +725,23 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
             card.clipToOutline = true
             card.tag = c.id
             val art = CamArtView(this, c, 0)
-            card.addView(art, lp(MATCH, dp(82)))
+            card.addView(art, lp(MATCH, dp(50)))
             val meta = LinearLayout(this)
             meta.orientation = LinearLayout.VERTICAL
-            meta.setPadding(dp(12), dp(10), dp(12), dp(12))
-            val n = label(this, if (T.en) c.nameEn else c.name, 12.5f, C_TEXT, true)
+            meta.setPadding(dp(10), dp(7), dp(10), dp(8))
+            val n = label(this, if (T.en) c.nameEn else c.name, 11.5f, C_TEXT, true)
             n.setSingleLine(true)
             n.ellipsize = android.text.TextUtils.TruncateAt.END
             meta.addView(n)
-            val s = mono(TextView(this), 9f, C_DIM)
+            val s = mono(TextView(this), 8.5f, C_DIM)
             s.setShadowLayer(0f, 0f, 0f, 0)
             s.letterSpacing = .03f
             s.text = c.mp + " · " + c.yr
             s.setSingleLine(true)
-            meta.addView(s, lp(WRAP, WRAP, 0, dp(3), 0, 0))
+            meta.addView(s, lp(WRAP, WRAP, 0, dp(2), 0, 0))
             card.addView(meta)
             card.setOnClickListener { if (!engine.isRecording && !counting) applyCam(c, true) }
-            emuRow.addView(card, lp(dp(132), WRAP, 0, 0, dp(10), 0))
+            emuRow.addView(card, lp(dp(104), WRAP, 0, 0, dp(8), 0))
         }
     }
 
@@ -847,54 +842,37 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
     private fun cycleFlash() {
         prefs.flash = (prefs.flash + 1) % 3
         refreshTop()
-        if (engine.isRecording) applyTorch()
+        applyTorch()
     }
 
-    /** Durante la grabación: linterna encendida solo con la cámara trasera y flash ON. */
+    /** Flash ON: la linterna se enciende ya, sin tomar foto ni video (trasera = linterna, frontal = luz simulada). */
     private fun applyTorch() {
         engine.setTorch(!engine.front && prefs.flash == 2)
         engine.fx.flashLive = engine.front && prefs.flash == 2
     }
 
-    private val azTick = object : Runnable {
-        override fun run() {
-            if (!prefs.autoZoom) return
-            azT += .033f
-            val k = .5f - .5f * Math.cos(2.0 * Math.PI * azT / 14.0).toFloat()
-            val z = 1f + 1.4f * k
-            engine.zoom = z
-            zoomChip.text = String.format("%.1f×", z)
-            ui.postDelayed(this, 33)
-        }
-    }
-
-    private fun paintAz() {
-        val on = prefs.autoZoom
-        azBtn.background = if (on) roundBg(engine.cam.sw, 100, this, engine.cam.sw, 1) else roundBg(0x8C000000.toInt(), 100, this, 0x40FFFFFF, 1)
-        azBtn.setTextColor(if (on) 0xFF0B0B0E.toInt() else C_TEXT)
-    }
-
-    /** Zoom automático: empuja y retrocede solo, suave, como una animación de cámara. */
-    private fun setAutoZoom(on: Boolean) {
-        prefs.autoZoom = on
-        ui.removeCallbacks(azTick)
-        if (on) {
-            val k = ((engine.zoom - 1f) / 1.4f).coerceIn(0f, 1f)
-            azT = (Math.acos((1f - 2f * k).toDouble()) * 14.0 / (2.0 * Math.PI)).toFloat()
-            ui.post(azTick)
-        }
-        paintAz()
-    }
-
     private fun cycleZoom() {
         val steps = floatArrayOf(1f, 1.5f, 2f, 3f, 4f)
         var n = steps[0]
-        for (s in steps) if (s > engine.zoom + .01f) { n = s; break }
-        setZoom(n)
+        for (s in steps) if (s > engine.zoom + .02f) { n = s; break }
+        glideZoom(n)
     }
 
-    private fun setZoom(z: Float) {
-        if (prefs.autoZoom) setAutoZoom(false)
+    /** Zoom que se desliza suave hasta el valor (como el zoom de una cámara de verdad). */
+    private fun glideZoom(target: Float) {
+        zoomAnim?.cancel()
+        val from = engine.zoom
+        if (Math.abs(target - from) < .005f) { setZoom(target); return }
+        val va = android.animation.ValueAnimator.ofFloat(from, target)
+        va.duration = (380 + 260 * Math.abs(target - from)).toLong().coerceAtMost(900L)
+        va.interpolator = android.view.animation.PathInterpolator(.22f, .9f, .25f, 1f)
+        va.addUpdateListener { setZoom(it.animatedValue as Float, true) }
+        zoomAnim = va
+        va.start()
+    }
+
+    private fun setZoom(z: Float, fromAnim: Boolean = false) {
+        if (!fromAnim) zoomAnim?.cancel()
         engine.zoom = z
         zoomChip.text = String.format("%.1f×", z)
         zoomHud.text = String.format("%.1f×", z)
@@ -909,9 +887,13 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         shutter.invalidate()
         photoMode.background = if (!v) roundBg(C_TEXT, 100, this) else null
         photoMode.setTextColor(if (!v) 0xFF0B0B0E.toInt() else C_DIM)
-        videoModeTv.background = if (v) roundBg(0xFFE5392D.toInt(), 100, this) else null
-        videoModeTv.setTextColor(if (v) 0xFFFFFFFF.toInt() else C_DIM)
-        videoModeTv.text = if (v) "● VIDEO" else "VIDEO"
+        videoModeTv.background = if (v) roundBg(C_TEXT, 100, this) else null
+        videoModeTv.setTextColor(if (v) 0xFF0B0B0E.toInt() else C_DIM)
+        if (v) {
+            val sp = android.text.SpannableString("● VIDEO")
+            sp.setSpan(android.text.style.ForegroundColorSpan(0xFFE5392D.toInt()), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            videoModeTv.text = sp
+        } else videoModeTv.text = "VIDEO"
         refreshGlow()
     }
 
@@ -988,6 +970,28 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
             }
         }
         box.addView(row(tm))
+
+        val er = LinearLayout(this)
+        er.orientation = LinearLayout.VERTICAL
+        er.addView(label(this, T.t("Errores de video antiguo", "Old-video glitches"), 14.5f))
+        er.addView(label(this, T.t("Cortes, desplazamientos y rayas. Apagado = imagen limpia.", "Tears, shifts and scratches. Off = clean image."), 10.5f, C_DIM), lp(WRAP, WRAP, 0, dp(2), 0, dp(8)))
+        val erRow = hRow(this)
+        val erNames = listOf("OFF", T.t("LEVE", "LIGHT"), T.t("MEDIO", "MEDIUM"), T.t("FUERTE", "STRONG"))
+        val erChips = ArrayList<TextView>()
+        for (i in 0..3) {
+            val c = chip(this, erNames[i], prefs.errLevel == i) { }
+            erChips.add(c)
+            erRow.addView(c, lp(0, WRAP, 0, 0, dp(6), 0).also { it.weight = 1f })
+        }
+        for ((idx, c) in erChips.withIndex()) {
+            c.setOnClickListener {
+                prefs.errLevel = idx
+                engine.fx.errLevel = idx
+                for ((j, o) in erChips.withIndex()) paintChip(o, j == idx)
+            }
+        }
+        er.addView(erRow, lp(MATCH, WRAP))
+        box.addView(row(er))
 
         box.addView(sectionTitle(T.t("PANTALLA Y SONIDO", "SCREEN AND SOUND")))
         box.addView(row(switchRow(T.t("Sonido del obturador", "Shutter sound"), prefs.sound) { prefs.sound = it; refreshTop() }))
@@ -1129,7 +1133,6 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
             if (engine.front && prefs.flash == 2) engine.fx.flashLive = true
             shutter.rec = true
             shutter.invalidate()
-            cardView.background = roundBg(Color.BLACK, 22, this, 0xFFE5392D.toInt(), 2)
             recSeconds = 0
             recPill.text = "●  00:00"
             recPill.visibility = View.VISIBLE
@@ -1144,7 +1147,6 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         engine.fx.flashLive = false
         shutter.rec = false
         shutter.invalidate()
-        cardView.background = roundBg(Color.BLACK, 22, this, 0x1FFFFFFF, 1)
         recPill.text = T.t("Guardando…", "Saving…")
         engine.stopRecording { uri ->
             recPill.visibility = View.GONE
@@ -1183,43 +1185,58 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         }
     }
 
-    /** Obturador: anillo blanco + círculo interior; grabando, anillo rojo y cuadrado rojo. */
+    /**
+     * Obturador: anillo blanco fino + botón interior liso. Foto = círculo blanco, video = círculo rojo;
+     * grabando el círculo rojo se transforma (animado) en un cuadrito redondeado. Sin degradados.
+     */
     private inner class ShutterView(ctx: android.content.Context) : View(ctx) {
-        var rec = false
+        private var recState = false
+        var rec: Boolean
+            get() = recState
+            set(v) {
+                if (v == recState) return
+                recState = v
+                morphAnim?.cancel()
+                val a = android.animation.ValueAnimator.ofFloat(morph, if (v) 1f else 0f)
+                a.duration = 240
+                a.interpolator = android.view.animation.DecelerateInterpolator()
+                a.addUpdateListener { morph = it.animatedValue as Float; invalidate() }
+                morphAnim = a
+                a.start()
+            }
+        private var morph = 0f
+        private var morphAnim: android.animation.ValueAnimator? = null
+        private var pressK = 0f
         private val ring = Paint(Paint.ANTI_ALIAS_FLAG).also { it.style = Paint.Style.STROKE }
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val shade = Paint(Paint.ANTI_ALIAS_FLAG).also { it.style = Paint.Style.STROKE; it.color = 0x33000000 }
+
+        init { morph = if (engine.isRecording) 1f else 0f; recState = engine.isRecording }
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { pressK = 1f; invalidate() }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { pressK = 0f; invalidate() }
+            }
+            return super.onTouchEvent(e)
+        }
 
         override fun onDraw(c: Canvas) {
             val cx = width / 2f
             val cy = height / 2f
             val R = Math.min(width, height) / 2f
-            val k = R / 40f
-            val sw = 3.5f * k * resources.displayMetrics.density
+            val d = resources.displayMetrics.density
+            val sw = 3f * d
             ring.strokeWidth = sw
+            ring.color = 0xFFFFFFFF.toInt()
+            c.drawCircle(cx, cy, R - sw / 2f - d, ring)
             val red = 0xFFE5392D.toInt()
-            if (rec) {
-                val pulse = .55f + .45f * (.5f + .5f * Math.sin(System.currentTimeMillis() / 260.0).toFloat())
-                ring.color = red
-                ring.alpha = (255 * pulse).toInt()
-                c.drawCircle(cx, cy, R - sw / 2f, ring)
-                val s2 = R * .4f
-                fill.shader = null
-                fill.color = red
-                c.drawRoundRect(cx - s2, cy - s2, cx + s2, cy + s2, R * .2f, R * .2f, fill)
-                postInvalidateOnAnimation()
-                return
-            }
-            ring.color = 0xF2FFFFFF.toInt()
-            c.drawCircle(cx, cy, R - sw / 2f, ring)
-            val base = if (videoMode) red else C_TEXT
-            val inner = R * .74f
-            fill.shader = android.graphics.RadialGradient(cx - inner * .3f, cy - inner * .35f, inner * 1.3f,
-                intArrayOf(lighten(base), base, darken(base)), floatArrayOf(0f, .55f, 1f), Shader.TileMode.CLAMP)
-            c.drawCircle(cx, cy, inner, fill)
-            fill.shader = null
+            val base = if (videoMode) red else 0xFFFFFFFF.toInt()
+            fill.color = if (morph > 0f) red else base
+            val press = 1f - .07f * pressK
+            val half = (R * .74f + (R * .33f - R * .74f) * morph) * press
+            val corner = half + (R * .11f - half) * morph
+            c.drawRoundRect(cx - half, cy - half, cx + half, cy + half, corner, corner, fill)
         }
-
-        private fun lighten(c: Int): Int = Color.rgb(Math.min(255, Color.red(c) + 40), Math.min(255, Color.green(c) + 40), Math.min(255, Color.blue(c) + 40))
-        private fun darken(c: Int): Int = Color.rgb((Color.red(c) * .78f).toInt(), (Color.green(c) * .78f).toInt(), (Color.blue(c) * .78f).toInt())
     }
 }

@@ -536,7 +536,7 @@ object Cams {
             split=null, yr=2004,
             blocky=true, B=8, blk=0.3f,
             dust=false, events="flicker", glitch=true, flashfx=0.0f, gb=false, pix=false,
-            audio=AudioProfile(200.0f, 4000.0f, 11025, 8, 1.8f, true, 0.003f, 0.004f, 0.0f)),
+            audio=AudioProfile(180.0f, 4800.0f, 16000, 11, 1.1f, true, 0.0015f, 0.0f, 0.0f)),
         Cam(id="seance", name="SÉANCE 1912", nameEn="SÉANCE 1912", tag="terror · placa espiritista", tagEn="horror · spirit plate",
             mp="PLACA", iso="—", sw=0xFFB9B1A2.toInt(), w=240, h=320,
             sat=0.0f, con=1.35f, tint=floatArrayOf(1.04f, 1.0f, 0.9f),

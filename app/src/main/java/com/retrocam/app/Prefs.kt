@@ -41,9 +41,10 @@ class Prefs(ctx: Context) {
     var dateStamp: Boolean
         get() = sp.getBoolean("dateStamp", false)
         set(v) { sp.edit().putBoolean("dateStamp", v).apply() }
-    var autoZoom: Boolean
-        get() = sp.getBoolean("autoZoom", false)
-        set(v) { sp.edit().putBoolean("autoZoom", v).apply() }
+    /** Errores de video antiguo (cortes, rayas, manchitas): 0 = apagado, 1 leve, 2 medio, 3 fuerte. */
+    var errLevel: Int
+        get() = sp.getInt("errLevel", 0)
+        set(v) { sp.edit().putInt("errLevel", v).apply() }
     var grid: Boolean
         get() = sp.getBoolean("grid", false)
         set(v) { sp.edit().putBoolean("grid", v).apply() }

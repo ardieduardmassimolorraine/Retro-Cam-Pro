@@ -10,9 +10,8 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.MediaMetadataRetriever
-import android.media.MediaPlayer
-import android.view.Surface
-import android.view.TextureView
+import android.os.HandlerThread
+import android.os.SystemClock
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -64,24 +63,37 @@ class EditorActivity : AppCompatActivity() {
 
     /* video */
     private var videoUri: Uri? = null
-    private lateinit var tv: TextureView
     private lateinit var frame: FrameLayout
-    private var tvSurface: Surface? = null
-    private var mp: MediaPlayer? = null
-    private var grabBmp: Bitmap? = null
+    private val vpipe = Pipeline()
+    private var pthread: HandlerThread? = null
+    private var ph: Handler? = null
+    private var seqDec: SeqDecoder? = null
+    private var useRetr = false
+    private var mmr: MediaMetadataRetriever? = null
+    private var vrot = 0
+    private var frameRot = 0
+    private var lastFrame = IntArray(0)
+    private var lastW = 0
+    private var lastH = 0
+    private var outPx = IntArray(0)
+    private val ring = arrayOfNulls<Bitmap>(3)
+    private var ri = 0
     private var rawPcm: ShortArray? = null
-    private var procPcm: ShortArray? = null
-    private var procKey = ""
+    @Volatile private var afx: AudioFx? = null
+    private var afxKey = ""
     private var audioTrack: AudioTrack? = null
     private var audioThread: Thread? = null
     @Volatile private var audioRun = false
+    private var audioBaseMs = 0L
+    private var wallBase = 0L
+    private var wallT0 = 0L
     private val audioExec = Executors.newSingleThreadExecutor()
     private var vw = 0
     private var vh = 0
     private var durMs = 0L
     @Volatile private var posMs = 0L
     private var speed = 1f
-    private var playing = false
+    @Volatile private var playing = false
     private val isVideo: Boolean get() = videoUri != null
 
     @Volatile private var pending = false
@@ -102,6 +114,7 @@ class EditorActivity : AppCompatActivity() {
         fx.ev = prefs.ev
         fx.adj.set(prefs.loadAdj())
         fx.extraNoise = prefs.extraNoise
+        fx.errLevel = prefs.errLevel
         cam = Cams.byId(prefs.camId)
 
         val col = LinearLayout(this)
@@ -123,17 +136,6 @@ class EditorActivity : AppCompatActivity() {
         frame = FrameLayout(this)
         frame.background = roundBg(Color.BLACK, 18, this, 0x1FFFFFFF, 1)
         frame.clipToOutline = true
-        tv = TextureView(this)
-        tv.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-            override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, w: Int, h: Int) {
-                tvSurface = Surface(st)
-                mp?.let { try { it.setSurface(tvSurface) } catch (e: Exception) { } }
-            }
-            override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, w: Int, h: Int) {}
-            override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean { tvSurface = null; return true }
-            override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
-        }
-        frame.addView(tv, FrameLayout.LayoutParams(1, 1, Gravity.CENTER))
         preview = ImageView(this)
         preview.setBackgroundColor(Color.BLACK)
         preview.scaleType = ImageView.ScaleType.FIT_CENTER
@@ -159,7 +161,8 @@ class EditorActivity : AppCompatActivity() {
                 if (fromUser && durMs > 0) {
                     posMs = durMs * p / 1000
                     updateTime()
-                    try { mp?.seekTo(posMs, MediaPlayer.SEEK_CLOSEST) } catch (e: Exception) { }
+                    ph?.removeCallbacks(seekR)
+                    ph?.post(seekR)
                 }
             }
             override fun onStartTrackingTouch(s: SeekBar?) { stopPlay() }
@@ -192,7 +195,8 @@ class EditorActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         stopPlay()
-        releasePlayer()
+        closePlayer()
+        pthread?.quitSafely()
         io.shutdown()
         exportExec.shutdown()
         audioExec.shutdown()
@@ -243,7 +247,7 @@ class EditorActivity : AppCompatActivity() {
                     box.setOnClickListener {
                         cam = c
                         prefs.camId = c.id
-                        pipe.aeM = 1f
+                        pipe.aeM = 1f; vpipe.aeM = 1f
                         buildTabs(); buildPanel(); render()
                     }
                     camRow.addView(box, lp(WRAP, WRAP, 0, 0, dp(9), 0))
@@ -264,6 +268,15 @@ class EditorActivity : AppCompatActivity() {
                     }, lp(0, WRAP, 0, 0, dp(6), 0).also { it.weight = 1f })
                 }
                 panel.addView(lv, lp(MATCH, WRAP))
+                panel.addView(label(this, T.t("Errores de video antiguo (cortes y rayas)", "Old-video glitches (tears and scratches)"), 12f, C_DIM), lp(WRAP, WRAP, 0, dp(10), 0, dp(6)))
+                val er = hRow(this)
+                val en = listOf("OFF", T.t("LEVE", "LIGHT"), T.t("MEDIO", "MEDIUM"), T.t("FUERTE", "STRONG"))
+                for (i in 0..3) {
+                    er.addView(chip(this, en[i], fx.errLevel == i, cam.sw) {
+                        fx.errLevel = i; prefs.errLevel = i; buildPanel(); render()
+                    }, lp(0, WRAP, 0, 0, dp(6), 0).also { it.weight = 1f })
+                }
+                panel.addView(er, lp(MATCH, WRAP))
             }
             "spd" -> {
                 panel.addView(label(this, T.t("Velocidad del video (el audio cambia de tono, como una cinta)", "Video speed (audio changes pitch, like a tape)"), 12f, C_DIM), lp(WRAP, WRAP, 0, 0, 0, dp(10)))
@@ -303,26 +316,31 @@ class EditorActivity : AppCompatActivity() {
                 val rot = m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
                 if (rot == 90 || rot == 270) { val t = w; w = h; h = t }
                 if (d <= 0 || w <= 0 || h <= 0) throw IllegalStateException("video")
-                durMs = d; vw = w; vh = h
+                durMs = d; vw = w; vh = h; vrot = rot
                 src = null; srcPx = null
                 posMs = 0
-                pipe.aeM = 1f
+                pipe.aeM = 1f; vpipe.aeM = 1f
                 ui.post {
                     videoUri = uri
-                    rawPcm = null; procPcm = null; procKey = ""
+                    rawPcm = null; afx = null; afxKey = ""
                     status.visibility = View.GONE
                     playBar.visibility = View.VISIBLE
                     seek.progress = 0
                     updateTime()
                     buildTabs(); buildPanel()
-                    setupVideoView()
-                    preparePlayer(uri)
+                    openPlayer(uri)
                 }
-                /* audio del video, decodificado una vez; luego se degrada con la cámara elegida */
+                /* audio del video, decodificado una vez; se degrada en vivo con la cámara elegida */
                 audioExec.execute {
                     try {
                         val pcm = VideoExporter(this, uri, cam, fx, prefs, 1f).decodeAudio()
-                        ui.post { if (videoUri == uri) { rawPcm = pcm; ensureAudio() } }
+                        ui.post {
+                            if (videoUri == uri) {
+                                rawPcm = pcm
+                                refreshAudioFx()
+                                if (playing) startAudio(posMs, 0)
+                            }
+                        }
                     } catch (e: Throwable) { }
                 }
             } catch (e: Throwable) {
@@ -333,55 +351,182 @@ class EditorActivity : AppCompatActivity() {
         }
     }
 
-    /** Ajusta el TextureView (fuente de los cuadros) al formato del video para no deformar la captura. */
-    private fun setupVideoView() {
-        frame.post {
-            val fw = frame.width.toFloat(); val fh = frame.height.toFloat()
-            if (fw <= 0 || fh <= 0 || vw <= 0) return@post
-            val k = Math.min(fw / vw, fh / vh)
-            tv.layoutParams = FrameLayout.LayoutParams(Math.max(2, (vw * k).toInt()), Math.max(2, (vh * k).toInt()), Gravity.CENTER)
-            val gl = Math.min(1f, 640f / Math.max(vw, vh))
-            grabBmp = Bitmap.createBitmap(Math.max(2, Math.round(vw * gl)), Math.max(2, Math.round(vh * gl)), Bitmap.Config.ARGB_8888)
+    /* ---------------------------------------------------------------- */
+    /* Reproductor propio: decodificador secuencial → motor de la cámara  */
+    /* (todo en un hilo aparte; el reloj lo marca el audio)               */
+    /* ---------------------------------------------------------------- */
+    private fun player(): Handler {
+        var h = ph
+        if (h == null) {
+            val t = HandlerThread("retro-preview")
+            t.start()
+            pthread = t
+            h = Handler(t.looper)
+            ph = h
         }
+        return h
     }
 
-    private fun releasePlayer() {
+    private fun closePlayer() {
         stopAudio()
-        mp?.let { try { it.stop() } catch (e: Exception) { }; try { it.release() } catch (e: Exception) { } }
-        mp = null
-    }
-
-    private fun preparePlayer(uri: Uri) {
-        releasePlayer()
-        val m = MediaPlayer()
-        mp = m
-        try {
-            m.setDataSource(this, uri)
-            tvSurface?.let { m.setSurface(it) }
-            m.setVolume(0f, 0f)
-            m.setOnPreparedListener {
-                tvSurface?.let { sf -> try { m.setSurface(sf) } catch (e: Exception) { } }
-                m.seekTo(0L, MediaPlayer.SEEK_CLOSEST)
-            }
-            m.setOnSeekCompleteListener { ui.postDelayed({ if (!playing) grabAndRender() }, 70) }
-            m.setOnCompletionListener {
-                stopPlay()
-                posMs = 0; seek.progress = 0; updateTime()
-                try { m.seekTo(0L, MediaPlayer.SEEK_CLOSEST) } catch (e: Exception) { }
-            }
-            m.setOnErrorListener { _, _, _ ->
-                stopPlay()
-                status.text = T.t("Este video no se puede reproducir en el editor", "This video can't be played in the editor")
-                status.visibility = View.VISIBLE
-                true
-            }
-            m.prepareAsync()
-        } catch (e: Throwable) {
-            status.text = T.t("No se pudo abrir ese video", "Could not open that video")
-            status.visibility = View.VISIBLE
+        val h = ph ?: return
+        h.removeCallbacksAndMessages(null)
+        h.post {
+            try { seqDec?.release() } catch (e: Exception) { }
+            seqDec = null
+            try { mmr?.release() } catch (e: Exception) { }
+            mmr = null
+            useRetr = false
+            lastW = 0
         }
     }
 
+    private fun openPlayer(uri: Uri) {
+        stopPlay()
+        closePlayer()
+        val h = player()
+        h.post {
+            try {
+                val d = SeqDecoder(this, uri, 480)
+                if (d.open()) seqDec = d else { d.release(); useRetr = true }
+            } catch (e: Throwable) { useRetr = true }
+            showAtP(0)
+        }
+    }
+
+    private fun toRetriever() {
+        useRetr = true
+        try { seqDec?.release() } catch (e: Exception) { }
+        seqDec = null
+    }
+
+    /** Cuadro suelto por el método lento (solo si el decodificador del teléfono no entrega imágenes). */
+    private fun fetchRetr(ms: Long): Boolean {
+        val uri = videoUri ?: return false
+        try {
+            var m = mmr
+            if (m == null) { m = MediaMetadataRetriever(); m.setDataSource(this, uri); mmr = m }
+            val k = Math.min(1f, 480f / Math.max(vw, vh))
+            val b = if (Build.VERSION.SDK_INT >= 27)
+                m.getScaledFrameAtTime(ms * 1000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, Math.max(2, Math.round(vw * k)), Math.max(2, Math.round(vh * k)))
+            else m.getFrameAtTime(ms * 1000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            if (b == null) return false
+            val w = b.width; val hh = b.height
+            if (lastFrame.size < w * hh) lastFrame = IntArray(w * hh)
+            b.getPixels(lastFrame, 0, w, 0, 0, w, hh)
+            b.recycle()
+            lastW = w; lastH = hh; frameRot = 0
+            return true
+        } catch (e: Throwable) { return false }
+    }
+
+    private fun takeFrame(d: SeqDecoder) {
+        val n = d.fw * d.fh
+        if (lastFrame.size < n) lastFrame = IntArray(n)
+        System.arraycopy(d.cur, 0, lastFrame, 0, n)
+        lastW = d.fw; lastH = d.fh; frameRot = vrot
+    }
+
+    /** (hilo del reproductor) Busca la posición y muestra ese cuadro. */
+    private fun showAtP(ms: Long) {
+        val d = seqDec
+        var done = false
+        if (d != null && !useRetr) {
+            try {
+                d.seekTo(ms * 1000)
+                if (d.next(ms * 1000 - 30_000)) { takeFrame(d); done = true }
+            } catch (e: Throwable) { toRetriever() }
+        }
+        if (!done && (useRetr || d == null)) done = fetchRetr(ms)
+        if (lastW > 0) renderFrameP()
+    }
+
+    private val seekR = Runnable { showAtP(posMs) }
+    private val rerenderR = Runnable { if (!playing && lastW > 0) renderFrameP() }
+
+    /** (hilo del reproductor) Cámara + ajustes sobre el cuadro actual y lo muestra. */
+    private fun renderFrameP() {
+        val w = lastW; val h = lastH
+        if (w <= 0) return
+        val c = cam
+        val r = frameRot
+        val land = if (r == 90 || r == 270) h >= w else w >= h
+        val dd = Pipeline.dims(c, land, fx.level)
+        if (outPx.size != dd[0] * dd[1]) outPx = IntArray(dd[0] * dd[1])
+        vpipe.frame(lastFrame, w, h, r, false, 1f, c, land, fx, true, outPx)
+        var bm = ring[ri]
+        if (bm == null || bm.width != dd[0] || bm.height != dd[1]) { bm = Bitmap.createBitmap(dd[0], dd[1], Bitmap.Config.ARGB_8888); ring[ri] = bm }
+        bm.setPixels(outPx, 0, dd[0], 0, 0, dd[0], dd[1])
+        val b = bm
+        ri = (ri + 1) % ring.size
+        val pix = c.pix
+        ui.post { preview.setImageDrawable(android.graphics.drawable.BitmapDrawable(resources, b).also { it.isFilterBitmap = !pix }) }
+    }
+
+    private fun clockMs(): Long {
+        val at = audioTrack
+        if (audioRun && at != null) {
+            val hd = try { at.playbackHeadPosition } catch (e: Exception) { 0 }
+            if (hd > 0) return audioBaseMs + hd * 1000L / 44100L
+        }
+        return wallBase + (SystemClock.elapsedRealtime() - wallT0)
+    }
+
+    private var lastUiMs = 0L
+
+    private val stepR = object : Runnable {
+        override fun run() {
+            if (!playing) return
+            val t = clockMs()
+            var pts = t
+            try {
+                val d = seqDec
+                if (d != null && !useRetr) {
+                    if (!d.next((t - 70) * 1000)) { endOfVideo(); return }
+                    takeFrame(d)
+                    pts = d.pts / 1000
+                } else {
+                    if (t >= durMs) { endOfVideo(); return }
+                    if (!fetchRetr(t)) { ph?.postDelayed(this, 30); return }
+                }
+            } catch (e: Throwable) {
+                toRetriever()
+                ph?.post(this)
+                return
+            }
+            var w = pts - clockMs()
+            while (w > 2 && playing) {
+                try { Thread.sleep(Math.min(w, 20L)) } catch (e: InterruptedException) { }
+                w = pts - clockMs()
+            }
+            if (!playing) return
+            renderFrameP()
+            posMs = pts
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastUiMs > 100) {
+                lastUiMs = now
+                ui.post {
+                    if (playing) {
+                        seek.progress = (posMs * 1000 / Math.max(1L, durMs)).toInt().coerceIn(0, 1000)
+                        updateTime()
+                    }
+                }
+            }
+            ph?.post(this)
+        }
+    }
+
+    private fun endOfVideo() {
+        playing = false
+        ui.post {
+            stopAudio()
+            playBtn.text = "▶"
+            posMs = 0; seek.progress = 0; updateTime()
+            ph?.post { showAtP(0) }
+        }
+    }
+
+    /* ---------------------------------------------------------------- */
     private fun loadImage(uri: Uri) {
         io.execute {
             var bmp: Bitmap? = null
@@ -423,7 +568,7 @@ class EditorActivity : AppCompatActivity() {
                 src = b
                 srcPx = px
                 ui.post {
-                    stopPlay(); releasePlayer()
+                    stopPlay(); closePlayer()
                     videoUri = null
                     playBar.visibility = View.GONE
                     status.visibility = View.GONE
@@ -443,97 +588,74 @@ class EditorActivity : AppCompatActivity() {
         timeTv.text = f(posMs) + " / " + f(durMs)
     }
 
-    private val playTick = object : Runnable {
-        override fun run() {
-            if (!playing) return
-            val m = mp
-            if (m != null) {
-                try {
-                    posMs = m.currentPosition.toLong()
-                    seek.progress = (posMs * 1000 / Math.max(1L, durMs)).toInt().coerceIn(0, 1000)
-                    updateTime()
-                } catch (e: Exception) { }
-                if (!busy) grabAndRender()
-            }
-            ui.postDelayed(this, 40)
-        }
-    }
-
     private fun togglePlay() {
-        val m = mp ?: return
         if (!isVideo) return
         if (playing) { stopPlay(); return }
-        try {
-            if (posMs >= durMs - 100) { m.seekTo(0L, MediaPlayer.SEEK_CLOSEST); posMs = 0 }
-            m.start()
-            playing = true
-            playBtn.text = "❚❚"
-            startAudio(m.currentPosition.toLong())
-            ui.post(playTick)
-        } catch (e: Exception) { }
+        if (posMs >= durMs - 100) posMs = 0
+        val from = posMs
+        playing = true
+        playBtn.text = "❚❚"
+        wallBase = from
+        wallT0 = SystemClock.elapsedRealtime()
+        startAudio(from, 0)
+        ph?.removeCallbacks(seekR)
+        ph?.post {
+            try { seqDec?.seekTo(from * 1000) } catch (e: Throwable) { toRetriever() }
+            stepR.run()
+        }
     }
 
     private fun stopPlay() {
         playing = false
-        ui.removeCallbacks(playTick)
-        try { mp?.let { if (it.isPlaying) it.pause() } } catch (e: Exception) { }
+        ph?.removeCallbacks(stepR)
         stopAudio()
         if (::playBtn.isInitialized) playBtn.text = "▶"
     }
 
-    /* ---- audio degradado en vivo: PCM del video pasado por AudioFx de la cámara elegida ---- */
-    private fun ensureAudio() {
-        val raw = rawPcm ?: return
-        val key = cam.id + "|" + fx.level
-        if (key == procKey) return
-        val c = cam; val lv = fx.level; val uri = videoUri
-        audioExec.execute {
-            val out = raw.copyOf()
-            val f = AudioFx(c, lv, 44100)
-            var o = 0
-            val blk = ShortArray(2048)
-            while (o < out.size) {
-                val n = Math.min(blk.size, out.size - o)
-                System.arraycopy(out, o, blk, 0, n)
-                f.process(blk, n)
-                System.arraycopy(blk, 0, out, o, n)
-                o += n
-            }
-            ui.post {
-                if (videoUri == uri) {
-                    procPcm = out; procKey = c.id + "|" + lv
-                    if (playing) startAudio(posMs)
-                }
-            }
-        }
+    /* ---- audio degradado en vivo: el PCM del video pasa por AudioFx de la cámara elegida, bloque a bloque ---- */
+    private fun refreshAudioFx(): Boolean {
+        if (rawPcm == null) return false
+        val key = cam.id + "|" + fx.level + "|" + fx.errLevel
+        if (key == afxKey) return false
+        afxKey = key
+        afx = AudioFx(cam, fx.level, 44100, fx.errLevel)
+        return true
     }
 
-    private fun startAudio(fromMs: Long) {
+    /** Reproduce el audio desde [fromMs]. limitMs > 0 = solo un fragmento corto (al cambiar de cámara en pausa). */
+    private fun startAudio(fromMs: Long, limitMs: Int) {
         stopAudio()
-        val pcm = procPcm ?: return
+        val pcm = rawPcm ?: return
+        refreshAudioFx()
         try {
             val min = AudioTrack.getMinBufferSize(44100, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
             val at = AudioTrack.Builder()
                 .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
                 .setAudioFormat(AudioFormat.Builder().setSampleRate(44100).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-                .setBufferSizeInBytes(Math.max(min, 16384))
+                .setBufferSizeInBytes(Math.max(min, 8192))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
             audioTrack = at
             var off = (fromMs * 44100L / 1000L).toInt().coerceIn(0, pcm.size)
+            val end = if (limitMs > 0) Math.min(pcm.size, off + limitMs * 44100 / 1000) else pcm.size
+            audioBaseMs = fromMs
             audioRun = true
             at.play()
             audioThread = Thread {
                 try {
-                    while (audioRun && off < pcm.size) {
-                        val n = Math.min(4096, pcm.size - off)
-                        val w = at.write(pcm, off, n)
+                    val blk = ShortArray(1024)
+                    while (audioRun && off < end) {
+                        val n = Math.min(blk.size, end - off)
+                        System.arraycopy(pcm, off, blk, 0, n)
+                        afx?.process(blk, n)
+                        val w = at.write(blk, 0, n)
                         if (w < 0) break
-                        off += w
+                        off += n
                     }
+                    if (audioRun && limitMs > 0) { try { at.stop() } catch (e: Exception) { } }
                 } catch (e: Exception) { }
             }.also { it.start() }
-        } catch (e: Throwable) { audioTrack = null }
+        } catch (e: Throwable) { audioTrack = null; audioRun = false }
     }
 
     private fun stopAudio() {
@@ -548,38 +670,18 @@ class EditorActivity : AppCompatActivity() {
         if (at != null) try { at.release() } catch (e: Exception) { }
     }
 
-    /** Toma el cuadro actual del reproductor, lo pasa por la cámara y lo muestra. */
-    private fun grabAndRender() {
-        val g = grabBmp ?: return
-        if (busy) { pending = true; return }
-        try { tv.getBitmap(g) } catch (e: Throwable) { return }
-        val w = g.width; val h = g.height
-        val px = IntArray(w * h)
-        g.getPixels(px, 0, w, 0, 0, w, h)
-        busy = true
-        val c = cam
-        io.execute {
-            try {
-                val land = w > h
-                val d = Pipeline.dims(c, land, fx.level)
-                val out = IntArray(d[0] * d[1])
-                pipe.frame(px, w, h, 0, false, 1f, c, land, fx, true, out)
-                val bm = Bitmap.createBitmap(d[0], d[1], Bitmap.Config.ARGB_8888)
-                bm.setPixels(out, 0, d[0], 0, 0, d[0], d[1])
-                val pix = c.pix
-                ui.post {
-                    preview.setImageDrawable(android.graphics.drawable.BitmapDrawable(resources, bm).also { it.isFilterBitmap = !pix })
-                    busy = false
-                    if (pending && !playing) { pending = false; grabAndRender() }
-                    pending = false
-                }
-            } catch (e: Throwable) { ui.post { busy = false } }
-        }
-    }
-
     /** Foto: procesa con la cámara elegida; si llegan cambios mientras trabaja, repite al terminar. */
     private fun render() {
-        if (isVideo) { ensureAudio(); if (!playing) ui.postDelayed({ grabAndRender() }, 30); return }
+        if (isVideo) {
+            val changed = refreshAudioFx()
+            if (!playing) {
+                ph?.removeCallbacks(rerenderR)
+                ph?.post(rerenderR)
+                /* en pausa: un fragmento corto del audio con la cámara nueva, para oír la diferencia al instante */
+                if (changed && rawPcm != null) startAudio(posMs, 1400)
+            }
+            return
+        }
         if (srcPx == null) return
         if (busy) { pending = true; return }
         busy = true

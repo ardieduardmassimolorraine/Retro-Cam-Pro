@@ -32,7 +32,8 @@ class Voice(
     val wind: Float = 0f,        // ráfagas de viento graves
     val crackle: Float = 0f,     // chasquidos (película / placa)
     val dropout: Float = 0f,     // caídas de cinta por segundo
-    val level: Float = 1f        // volumen final
+    val level: Float = 1f,       // volumen final
+    val pitch: Float = 1f        // 1 = normal; <1 baja el tono de forma estable (voz poseída)
 )
 
 object Voices {
@@ -89,7 +90,7 @@ object Voices {
         m["infernal"] = Voice(lowDb = 9f, lowHz = 110f, peakHz = 700f, peakDb = 4f, highDb = -8f, highHz = 3500f, clip = .8f, agc = 1f, agcRelease = 2.2f, hissPre = true, dropout = .3f, verb = .5f, verbDecay = .9f, wind = .35f, crackle = .15f)
         m["cursed"] = Voice(lowDb = 5f, peakHz = 1200f, peakDb = 4f, highDb = -7f, clip = .55f, agc = 1f, agcRelease = 1.6f, hissPre = true, dropout = .6f, verb = .3f, verbDecay = .7f, crackle = .15f)
         m["sotano"] = Voice(lowDb = 6f, lowHz = 100f, peakHz = 900f, peakDb = 3f, highDb = -9f, highHz = 3000f, agc = 1f, agcRelease = 2f, hissPre = true, gate = .02f, verb = .45f, verbDecay = .85f, wind = .25f)
-        m["poseida"] = Voice(peakHz = 1800f, peakDb = 5f, highDb = -4f, clip = .9f, agc = 1f, agcRelease = .5f, gate = .06f, hissPre = true, dropout = .5f, verb = .25f, verbDecay = .6f)
+        m["poseida"] = Voice(lowDb = 3f, lowHz = 160f, peakHz = 1800f, peakDb = 4f, highDb = -5f, clip = .5f, agc = .9f, agcRelease = 1.1f, verb = .28f, verbDecay = .65f, pitch = .8f)
         m["seance"] = Voice(peakHz = 1400f, peakDb = 7f, peakQ = 1.3f, highDb = -10f, agc = .7f, agcRelease = 1.4f, crackle = 1f, dropout = .25f, verb = .35f, verbDecay = .75f, wind = .15f)
     }
 
@@ -157,7 +158,40 @@ private class AllPass(val len: Int, val g: Double) {
     }
 }
 
-class AudioFx(cam: Cam, level: Int, private val sr: Int) {
+/** Cambio de tono estable con dos cabezas y fundido (sin saltos): ratio < 1 baja el tono. */
+private class PitchShift(private val ratio: Double, sr: Int) {
+    private val size = 8192
+    private val mask = size - 1
+    private val buf = DoubleArray(size)
+    private val win = min(3000.0, sr * .06)
+    private var w = 0
+    private var phase = 0.0
+
+    private fun read(d: Double): Double {
+        var rp = w - d
+        while (rp < 0) rp += size
+        val i0 = rp.toInt() and mask
+        val i1 = (i0 + 1) and mask
+        val fr = rp - Math.floor(rp)
+        return buf[i0] * (1 - fr) + buf[i1] * fr
+    }
+
+    fun p(x: Double): Double {
+        buf[w] = x
+        val dA = phase
+        var dB = phase + win / 2
+        if (dB >= win) dB -= win
+        val sA = sin(PI * dA / win); val sB = sin(PI * dB / win)
+        val y = read(dA + 2) * sA * sA + read(dB + 2) * sB * sB
+        phase += (1.0 - ratio)
+        if (phase >= win) phase -= win
+        if (phase < 0) phase += win
+        w = (w + 1) and mask
+        return y
+    }
+}
+
+class AudioFx(cam: Cam, level: Int, private val sr: Int, private val err: Int = 0) {
     private val prof = cam.audio
     private val v = Voices.get(cam.id)
     private val rnd = Random(System.nanoTime())
@@ -170,6 +204,7 @@ class AudioFx(cam: Cam, level: Int, private val sr: Int) {
     private val eqPeak: Biquad?
     private val eqHigh: Biquad?
     private val windLp = Biquad(1, 180.0, sr.toDouble(), .7)
+    private val shifter: PitchShift? = if (v.pitch != 1f) PitchShift(v.pitch.toDouble(), sr) else null
     private val drive: Double
     private val norm: Double
     private val step: Double
@@ -207,9 +242,12 @@ class AudioFx(cam: Cam, level: Int, private val sr: Int) {
         hp = Biquad(0, prof.hp.toDouble(), sr.toDouble(), .7)
         lp = Biquad(1, lpF, sr.toDouble(), .7)
         post = Biquad(1, min(lpF * 1.05, rate / 2.1), sr.toDouble(), .7)
-        eqLow = if (v.lowDb != 0f) Biquad(3, v.lowHz.toDouble(), sr.toDouble(), .8, v.lowDb.toDouble()) else null
-        eqPeak = if (v.peakDb != 0f) Biquad(2, v.peakHz.toDouble(), sr.toDouble(), v.peakQ.toDouble(), v.peakDb.toDouble()) else null
-        eqHigh = if (v.highDb != 0f) Biquad(4, min(v.highHz.toDouble(), lpF * .9), sr.toDouble(), .8, v.highDb.toDouble()) else null
+        /* el carácter de cada micrófono se exagera para que se note al instante al cambiar de cámara */
+        val eqK = 1.7f
+        fun gdb(x: Float): Double = (x * eqK).coerceIn(-16f, 16f).toDouble()
+        eqLow = if (v.lowDb != 0f) Biquad(3, v.lowHz.toDouble(), sr.toDouble(), .8, gdb(v.lowDb)) else null
+        eqPeak = if (v.peakDb != 0f) Biquad(2, v.peakHz.toDouble(), sr.toDouble(), v.peakQ.toDouble(), gdb(v.peakDb)) else null
+        eqHigh = if (v.highDb != 0f) Biquad(4, min(v.highHz.toDouble(), lpF * .9), sr.toDouble(), .8, gdb(v.highDb)) else null
         drive = max(.3, (prof.drive + v.clip * .6) * kd)
         norm = tanh(drive)
         step = min(1.0, rate / sr)
@@ -244,8 +282,8 @@ class AudioFx(cam: Cam, level: Int, private val sr: Int) {
         val maxG = 6.0 + 18.0 * agcMix
         val verbMix = (v.verb * (if (fxK > 1.0) 1.15 else if (fxK < 1.0) .6 else 1.0)).toDouble()
         val windAmp = v.wind.toDouble() * fxK
-        val crackP = v.crackle.toDouble() * fxK * 0.00012
-        val dropRate = v.dropout.toDouble() * fxK / sr
+        val crackP = v.crackle.toDouble() * fxK * 0.00012 * (when (err) { 0 -> .3; 1 -> .5; 2 -> .8; else -> 1.0 })
+        val dropRate = v.dropout.toDouble() * fxK / sr * (when (err) { 0 -> 0.0; 1 -> .3; 2 -> .6; else -> 1.0 })
         val gate = v.gate.toDouble()
         for (i in 0 until n) {
             var x = buf[i] / 32768.0
@@ -299,6 +337,8 @@ class AudioFx(cam: Cam, level: Int, private val sr: Int) {
                 for (ap in aps) w = ap.p(w)
                 x += w * verbMix * 2.2
             }
+            /* tono bajo estable */
+            if (shifter != null) x = shifter.p(x)
             /* wow: retardo modulado */
             if (wow > 0.0) {
                 wowBuf[wowW] = x

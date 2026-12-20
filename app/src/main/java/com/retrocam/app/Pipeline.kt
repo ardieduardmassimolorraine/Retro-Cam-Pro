@@ -29,11 +29,13 @@ class Fx(
     var ev: Float = 0f,
     val adj: Adj = Adj(),
     var extraNoise: Boolean = false,
-    var flashLive: Boolean = false
+    var flashLive: Boolean = false,
+    /** Errores de video antiguo: 0 apagado (por defecto), 1 leve, 2 medio, 3 fuerte. */
+    var errLevel: Int = 0
 )
 
 object Lvl {
-    fun res(l: Int) = when (l) { 1 -> 1.6f; 3 -> .66f; else -> 1.12f }
+    fun res(l: Int) = when (l) { 1 -> 1.4f; 3 -> .66f; else -> 1.12f }
     fun blk(l: Int) = when (l) { 1 -> .3f; 3 -> 1.9f; else -> .85f }
     fun noise(l: Int) = when (l) { 1 -> .14f; 3 -> .95f; else -> .38f }
 }
@@ -189,9 +191,9 @@ class Pipeline {
         if (live) updateEvents(cam, now) else { evtK = 1f; evtGlitch = false }
         val noiseMult = (if (fx.extraNoise) 1.6f else 1f) * Lvl.noise(fx.level)
         sensorPass(out, W, H, cam, fx, noiseMult, true, live)
-        if (cam.dust) drawDust(out, W, H)
+        if (cam.dust && fx.errLevel >= 3) drawDust(out, W, H)
         if (cam.flashfx > 0f) drawFlashFx(out, W, H, cam.flashfx)
-        if (live && (cam.vhs || evtGlitch)) glitch(out, W, H, cam)
+        if (live && fx.errLevel > 0 && (cam.vhs || evtGlitch)) glitch(out, W, H, cam, fx.errLevel)
         return out
     }
 
@@ -586,17 +588,19 @@ class Pipeline {
         }
     }
 
-    private fun glitch(d: IntArray, W: Int, H: Int, cam: Cam) {
+    private fun glitch(d: IntArray, W: Int, H: Int, cam: Cam, lvl: Int) {
         val g = evtGlitch
-        if (rnd.nextFloat() >= (if (g) .9f else .3f)) return
-        val bands = (if (g) 3 else 1) + (rnd.nextFloat() * 2).toInt()
-        val amp = (if (g) 40f else 10f) * W / 320f
+        val kp = when (lvl) { 1 -> .4f; 2 -> .75f; else -> 1f }
+        val ka = when (lvl) { 1 -> .3f; 2 -> .65f; else -> 1f }
+        if (rnd.nextFloat() >= (if (g) .9f else .3f) * kp) return
+        val bands = Math.max(1, Math.round(((if (g) 3 else 1) + (rnd.nextFloat() * 2).toInt()) * (if (lvl >= 3) 1f else .5f)))
+        val amp = (if (g) 40f else 10f) * W / 320f * ka
         val row = IntArray(W)
         for (k in 0 until bands) {
             val by = (rnd.nextFloat() * H).toInt()
             val bh = ((6f + rnd.nextFloat() * (if (g) 46f else 20f)) * H / 420f).toInt().coerceAtLeast(2)
             val offs = (rnd.nextFloat() * amp - amp / 2f).toInt()
-            val inv = cam.glitch && g && rnd.nextFloat() < .4f
+            val inv = lvl >= 3 && cam.glitch && g && rnd.nextFloat() < .4f
             for (y in by until min(H, by + bh)) {
                 val base = y * W
                 for (x in 0 until W) {

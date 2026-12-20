@@ -154,7 +154,7 @@ class VideoRecorder(
     private fun audioLoop() {
         val ar = arec ?: return
         val ae = aenc ?: return
-        val fx = AudioFx(cam, level, sampleRate)
+        val fx = AudioFx(cam, level, sampleRate, prefs.errLevel)
         val buf = ShortArray(2048)
         var samples = 0L
         try {

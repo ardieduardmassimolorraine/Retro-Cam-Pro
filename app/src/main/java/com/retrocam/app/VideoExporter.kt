@@ -134,59 +134,104 @@ class VideoExporter(
             /* ---- cuadros ---- */
             val pipe = Pipeline()
             pipe.aeM = 1f
-            val d = Pipeline.dims(cam, land, fx.level)
-            val out = IntArray(d[0] * d[1])
-            val pb = Bitmap.createBitmap(d[0], d[1], Bitmap.Config.ARGB_8888)
+            val d0 = Pipeline.dims(cam, land, fx.level)
             val fb = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
             val fcv = Canvas(fb)
             val paint = Paint()
             paint.isFilterBitmap = !cam.pix
             val dst = Rect(0, 0, W, H)
             val fpx = IntArray(W * H)
-            val reqLong = Math.max(480, (Math.max(d[0], d[1]) * 1.6f).toInt())
-            var src = IntArray(0)
+            val reqLong = Math.max(480, (Math.max(d0[0], d0[1]) * 1.6f).toInt())
             val frameUs = 1_000_000L / fps
+            var pbm: Bitmap? = null
+            var out = IntArray(0)
+            var emitted = 0
 
-            for (i in 0 until nFrames) {
-                if (cancelled()) return Result(null, "cancel")
-                val tUs = Math.min((i.toLong() * 1_000_000L / fps * speed).toLong(), durMs * 1000L - 1000L)
-                var sb: Bitmap? = null
-                try {
-                    sb = if (Build.VERSION.SDK_INT >= 27) {
-                        val k = Math.min(1f, reqLong.toFloat() / Math.max(vw, vh))
-                        mmr.getScaledFrameAtTime(tUs, MediaMetadataRetriever.OPTION_CLOSEST,
-                            Math.max(2, Math.round(vw * k)), Math.max(2, Math.round(vh * k)))
-                    } else mmr.getFrameAtTime(tUs, MediaMetadataRetriever.OPTION_CLOSEST)
-                } catch (e: Throwable) { sb = null }
-                if (sb == null) {
-                    try { sb = mmr.getFrameAtTime(tUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) } catch (e: Throwable) { }
+            /** Un cuadro de salida: motor de imagen → sello → YUV → codificador. */
+            fun emit(i: Int, src: IntArray, sw: Int, sh: Int, rotDeg: Int): Boolean {
+                val dispLand = if (rotDeg == 90 || rotDeg == 270) sh >= sw else sw >= sh
+                val dd = Pipeline.dims(cam, dispLand, fx.level)
+                if (out.size != dd[0] * dd[1]) out = IntArray(dd[0] * dd[1])
+                pipe.frame(src, sw, sh, rotDeg, false, 1f, cam, dispLand, fx, true, out)
+                val old = pbm
+                val bm: Bitmap = if (old != null && old.width == dd[0] && old.height == dd[1]) old else {
+                    old?.recycle()
+                    val nb = Bitmap.createBitmap(dd[0], dd[1], Bitmap.Config.ARGB_8888)
+                    pbm = nb
+                    nb
                 }
-                if (sb == null) continue
-                val sw = sb.width; val sh = sb.height
-                if (src.size != sw * sh) src = IntArray(sw * sh)
-                sb.getPixels(src, 0, sw, 0, 0, sw, sh)
-                sb.recycle()
-                pipe.frame(src, sw, sh, 0, false, 1f, cam, sw >= sh, fx, true, out)
-                val dd = Pipeline.dims(cam, sw >= sh, fx.level)
-                var bmp = pb
-                if (dd[0] != d[0] || dd[1] != d[1]) bmp = Bitmap.createBitmap(out, 0, dd[0], dd[0], dd[1], Bitmap.Config.ARGB_8888)
-                else pb.setPixels(out, 0, d[0], 0, 0, d[0], d[1])
-                fcv.drawBitmap(bmp, null, dst, paint)
+                bm.setPixels(out, 0, dd[0], 0, 0, dd[0], dd[1])
+                fcv.drawBitmap(bm, null, dst, paint)
                 Stamp.draw(fcv, W, H, cam, prefs)
                 fb.getPixels(fpx, 0, W, 0, 0, W, H)
-
                 var idx = -1
                 var tries = 0
                 while (idx < 0 && tries < 400) {
                     idx = ve.dequeueInputBuffer(10_000)
                     if (idx < 0) { drain(false); tries++ }
                 }
-                if (idx < 0) return Result(null, "codec")
+                if (idx < 0) return false
                 val img = ve.getInputImage(idx)
                 if (img != null) fillYuv(img, fpx, W, H)
                 ve.queueInputBuffer(idx, 0, W * H * 3 / 2, i * frameUs, 0)
                 drain(false)
+                emitted++
                 if (i % 2 == 0) progress(i.toFloat() / nFrames)
+                return true
+            }
+
+            /* Vía rápida: decodificador secuencial (cada cuadro del video se decodifica una sola vez). */
+            val seq = SeqDecoder(ctx, uri, reqLong)
+            try {
+                if (seq.open()) {
+                    var nextI = 0
+                    var pts0 = -1L
+                    while (nextI < nFrames && seq.next()) {
+                        if (cancelled()) return Result(null, "cancel")
+                        if (pts0 < 0) pts0 = seq.pts
+                        val p = seq.pts - pts0
+                        while (nextI < nFrames) {
+                            val tgt = (nextI.toLong() * frameUs * speed).toLong()
+                            if (tgt >= p) break
+                            val arr = if (seq.hasPrev) seq.prv else seq.cur
+                            if (!emit(nextI, arr, seq.fw, seq.fh, rot)) return Result(null, "codec")
+                            nextI++
+                        }
+                    }
+                    /* los cuadros que quedan usan el último cuadro decodificado */
+                    while (nextI < nFrames && seq.fw > 0) {
+                        if (cancelled()) return Result(null, "cancel")
+                        if (!emit(nextI, seq.cur, seq.fw, seq.fh, rot)) return Result(null, "codec")
+                        nextI++
+                    }
+                }
+            } catch (e: Throwable) {
+                if (emitted > 0) return Result(null, e.message ?: "decoder")
+            } finally {
+                seq.release()
+            }
+
+            /* Respaldo lento (si el decodificador del teléfono no entrega imágenes). */
+            if (emitted == 0) {
+                var src = IntArray(0)
+                for (i in 0 until nFrames) {
+                    if (cancelled()) return Result(null, "cancel")
+                    val tUs = Math.min((i.toLong() * 1_000_000L / fps * speed).toLong(), durMs * 1000L - 1000L)
+                    var sb: Bitmap? = null
+                    try {
+                        sb = if (Build.VERSION.SDK_INT >= 27) {
+                            val k = Math.min(1f, reqLong.toFloat() / Math.max(vw, vh))
+                            mmr.getScaledFrameAtTime(tUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                Math.max(2, Math.round(vw * k)), Math.max(2, Math.round(vh * k)))
+                        } else mmr.getFrameAtTime(tUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    } catch (e: Throwable) { sb = null }
+                    if (sb == null) continue
+                    val sw = sb.width; val sh = sb.height
+                    if (src.size != sw * sh) src = IntArray(sw * sh)
+                    sb.getPixels(src, 0, sw, 0, 0, sw, sh)
+                    sb.recycle()
+                    if (!emit(i, src, sw, sh, 0)) return Result(null, "codec")
+                }
             }
             /* fin */
             var idx = -1
@@ -334,7 +379,7 @@ class VideoExporter(
         ae.start()
         var outFmt: MediaFormat? = null
         try {
-            val fxa = AudioFx(cam, fx.level, sampleRate)
+            val fxa = AudioFx(cam, fx.level, sampleRate, fx.errLevel)
             val info = MediaCodec.BufferInfo()
             var off = 0
             var eosSent = false
@@ -382,5 +427,153 @@ class VideoExporter(
             try { ae.release() } catch (e: Exception) { }
         }
         return if (store.isEmpty()) null else outFmt
+    }
+}
+
+/**
+ * Decodificador de video secuencial: lee el archivo una vez, de principio a fin, y entrega cada cuadro como ARGB
+ * ya reducido. Es decenas de veces más rápido que pedir cada cuadro suelto con MediaMetadataRetriever.
+ */
+class SeqDecoder(private val ctx: Context, private val uri: Uri, private val reqLong: Int) {
+    private val ex = MediaExtractor()
+    private var dec: MediaCodec? = null
+    private val info = MediaCodec.BufferInfo()
+    private var inDone = false
+    private var outDone = false
+    private var count = 0
+    private var std = -1
+    var cur = IntArray(0)
+    var prv = IntArray(0)
+    var fw = 0
+    var fh = 0
+    var pts = 0L
+    val hasPrev: Boolean get() = count >= 2
+    private var yArr = ByteArray(0)
+    private var uArr = ByteArray(0)
+    private var vArr = ByteArray(0)
+
+    fun open(): Boolean {
+        ex.setDataSource(ctx, uri, null)
+        var tr = -1
+        var fmt: MediaFormat? = null
+        for (i in 0 until ex.trackCount) {
+            val f = ex.getTrackFormat(i)
+            if ((f.getString(MediaFormat.KEY_MIME) ?: "").startsWith("video/")) { tr = i; fmt = f; break }
+        }
+        if (tr < 0 || fmt == null) return false
+        ex.selectTrack(tr)
+        val dc = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
+        try { fmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible) } catch (e: Exception) { }
+        dc.configure(fmt, null, null, 0)
+        dc.start()
+        dec = dc
+        return true
+    }
+
+    fun release() {
+        try { dec?.stop() } catch (e: Exception) { }
+        try { dec?.release() } catch (e: Exception) { }
+        try { ex.release() } catch (e: Exception) { }
+        dec = null
+    }
+
+    /** Salta a la posición (al cuadro clave anterior); los siguientes cuadros se decodifican desde ahí. */
+    fun seekTo(us: Long) {
+        val dc = dec ?: return
+        ex.seekTo(Math.max(0L, us), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        dc.flush()
+        inDone = false
+        outDone = false
+        count = 0
+    }
+
+    /**
+     * Siguiente cuadro en orden de reproducción. Tras true: [cur] = cuadro nuevo, [prv] = el anterior.
+     * Los cuadros con tiempo menor que [skipBelowUs] se decodifican pero no se convierten (más rápido al ponerse al día).
+     */
+    fun next(skipBelowUs: Long = Long.MIN_VALUE): Boolean {
+        val dc = dec ?: return false
+        var spins = 0
+        while (!outDone) {
+            while (!inDone) {
+                val ii = dc.dequeueInputBuffer(0)
+                if (ii < 0) break
+                val ib = dc.getInputBuffer(ii) ?: break
+                val sz = ex.readSampleData(ib, 0)
+                if (sz < 0) { dc.queueInputBuffer(ii, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true }
+                else { dc.queueInputBuffer(ii, 0, sz, ex.sampleTime, 0); ex.advance() }
+            }
+            val oi = dc.dequeueOutputBuffer(info, 10_000)
+            if (oi >= 0) {
+                spins = 0
+                val eos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+                var got = false
+                if (info.size > 0 && info.presentationTimeUs >= skipBelowUs) {
+                    val img = dc.getOutputImage(oi)
+                    if (img == null) { dc.releaseOutputBuffer(oi, false); throw IllegalStateException("sin imagen") }
+                    try { convert(img); got = true } finally { img.close() }
+                    pts = info.presentationTimeUs
+                }
+                dc.releaseOutputBuffer(oi, false)
+                if (eos) outDone = true
+                if (got) return true
+            } else if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                val f = dc.outputFormat
+                if (f.containsKey("color-standard")) std = f.getInteger("color-standard")
+            } else if (oi == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                if (++spins > 600) outDone = true
+            }
+        }
+        return false
+    }
+
+    private fun bulk(b: ByteBuffer, arr: ByteArray): ByteArray {
+        val n = b.remaining()
+        val a = if (arr.size < n) ByteArray(n) else arr
+        b.get(a, 0, n)
+        return a
+    }
+
+    private fun convert(img: android.media.Image) {
+        val crop = img.cropRect
+        val cw = crop.width(); val ch = crop.height()
+        val k = Math.min(1f, reqLong.toFloat() / Math.max(cw, ch))
+        val ow = Math.max(2, Math.round(cw * k)); val oh = Math.max(2, Math.round(ch * k))
+        if (ow != fw || oh != fh) { fw = ow; fh = oh; cur = IntArray(ow * oh); prv = IntArray(ow * oh); count = 0 }
+        else { val t = prv; prv = cur; cur = t }
+        count++
+        val pl = img.planes
+        yArr = bulk(pl[0].buffer, yArr); uArr = bulk(pl[1].buffer, uArr); vArr = bulk(pl[2].buffer, vArr)
+        val ys = pl[0].rowStride; val yps = pl[0].pixelStride
+        val us = pl[1].rowStride; val ups = pl[1].pixelStride
+        val vs = pl[2].rowStride; val vps = pl[2].pixelStride
+        val bt709 = if (std >= 0) (std == 1 || std == 6) else cw >= 1280
+        val crV = if (bt709) 1836 else 1634
+        val cgU = if (bt709) 218 else 401
+        val cgV = if (bt709) 546 else 832
+        val cbU = if (bt709) 2163 else 2066
+        val dst = cur
+        for (y in 0 until oh) {
+            val sy = crop.top + y * ch / oh
+            val yRow = sy * ys
+            val uRow = (sy shr 1) * us
+            val vRow = (sy shr 1) * vs
+            val o = y * ow
+            for (x in 0 until ow) {
+                val sx = crop.left + x * cw / ow
+                var yv = (yArr[yRow + sx * yps].toInt() and 255) - 16
+                if (yv < 0) yv = 0
+                val u = (uArr[uRow + (sx shr 1) * ups].toInt() and 255) - 128
+                val v = (vArr[vRow + (sx shr 1) * vps].toInt() and 255) - 128
+                val yy = 1192 * yv
+                var r = (yy + crV * v) shr 10
+                var g = (yy - cgU * u - cgV * v) shr 10
+                var b = (yy + cbU * u) shr 10
+                if (r < 0) r = 0 else if (r > 255) r = 255
+                if (g < 0) g = 0 else if (g > 255) g = 255
+                if (b < 0) b = 0 else if (b > 255) b = 255
+                dst[o + x] = (255 shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
     }
 }
