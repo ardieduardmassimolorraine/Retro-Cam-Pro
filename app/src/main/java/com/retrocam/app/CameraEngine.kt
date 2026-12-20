@@ -225,7 +225,7 @@ class CameraEngine(private val act: AppCompatActivity, private val prefs: Prefs)
     /* ------------------------------------------------------------------ */
     class PhotoResult(val uri: Uri?, val thumb: Bitmap?)
 
-    fun takePhoto(done: (PhotoResult) -> Unit) {
+    fun takePhoto(retry: Boolean = true, done: (PhotoResult) -> Unit) {
         val cap = capture
         if (cap == null) { main.post { done(PhotoResult(null, null)) }; return }
         cap.flashMode = if (front) ImageCapture.FLASH_MODE_OFF else when (prefs.flash) {
@@ -242,7 +242,7 @@ class CameraEngine(private val act: AppCompatActivity, private val prefs: Prefs)
                     val bytes = ByteArray(bb.remaining())
                     bb.get(bytes)
                     image.close()
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    val bmp = decodeSampled(bytes, 2400)
                     if (bmp != null) res = processPhoto(bmp, rot)
                 } catch (e: Throwable) {
                     try { image.close() } catch (x: Throwable) { }
@@ -251,9 +251,31 @@ class CameraEngine(private val act: AppCompatActivity, private val prefs: Prefs)
             }
 
             override fun onError(exception: ImageCaptureException) {
-                main.post { done(PhotoResult(null, null)) }
+                if (retry) main.postDelayed({ takePhoto(false, done) }, 350)
+                else main.post { done(PhotoResult(null, null)) }
             }
         })
+    }
+
+    /** Decodifica la foto de la cámara reducida (las de 24 MP agotaban la memoria y daban "foto no capturada"). */
+    private fun decodeSampled(bytes: ByteArray, maxLong: Int): Bitmap? {
+        val o = BitmapFactory.Options()
+        o.inJustDecodeBounds = true
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+        var s = 1
+        while (Math.max(o.outWidth, o.outHeight) / (s * 2) >= maxLong) s *= 2
+        var tries = 0
+        while (tries < 3) {
+            try {
+                val o2 = BitmapFactory.Options()
+                o2.inSampleSize = s
+                return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o2)
+            } catch (e: OutOfMemoryError) {
+                s *= 2
+                tries++
+            }
+        }
+        return null
     }
 
     private fun processPhoto(bmp: Bitmap, rot: Int): PhotoResult {

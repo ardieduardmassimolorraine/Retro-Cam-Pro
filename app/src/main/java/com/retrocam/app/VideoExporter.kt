@@ -13,8 +13,20 @@ import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Build
+import android.graphics.SurfaceTexture
+import android.opengl.EGL14
+import android.opengl.EGLConfig
+import android.opengl.EGLContext
+import android.opengl.EGLDisplay
+import android.opengl.EGLSurface
+import android.opengl.GLES11Ext
+import android.opengl.GLES20
+import android.os.Handler
+import android.os.HandlerThread
+import android.view.Surface
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.FloatBuffer
 
 /**
  * Pasa un video por una de las cámaras de RetroCam: cada cuadro por el motor de imagen y el audio
@@ -379,7 +391,7 @@ class VideoExporter(
         ae.start()
         var outFmt: MediaFormat? = null
         try {
-            val fxa = AudioFx(cam, fx.level, sampleRate, fx.errLevel)
+            val fxa = AudioFx(cam, fx.level, sampleRate, fx.audioErr())
             val info = MediaCodec.BufferInfo()
             var off = 0
             var eosSent = false
@@ -431,12 +443,162 @@ class VideoExporter(
 }
 
 /**
+ * Recibe los cuadros del decodificador en una textura de la GPU, los reduce allí y los lee como ARGB.
+ * Es la misma vía que usa el reproductor del sistema, así que funciona en cualquier teléfono.
+ * Debe crearse, usarse y liberarse siempre desde el mismo hilo.
+ */
+class GlGrab(private val w: Int, private val h: Int) : SurfaceTexture.OnFrameAvailableListener {
+    private var dpy: EGLDisplay = EGL14.EGL_NO_DISPLAY
+    private var ctx: EGLContext = EGL14.EGL_NO_CONTEXT
+    private var srf: EGLSurface = EGL14.EGL_NO_SURFACE
+    private var prog = 0
+    private var tex = 0
+    private val st: SurfaceTexture
+    val surface: Surface
+    private val cbThread = HandlerThread("gl-frames")
+    private val lock = Object()
+    private var ready = false
+    private val stM = FloatArray(16)
+    private val mvp = FloatArray(16).also { android.opengl.Matrix.setIdentityM(it, 0) }
+    private val pix: ByteBuffer = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
+    private val row = IntArray(w)
+    private val verts: FloatBuffer = ByteBuffer.allocateDirect(20 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().also {
+        it.put(floatArrayOf(-1f, -1f, 0f, 0f, 0f, 1f, -1f, 0f, 1f, 0f, -1f, 1f, 0f, 0f, 1f, 1f, 1f, 0f, 1f, 1f))
+        it.position(0)
+    }
+
+    init {
+        dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+        val ver = IntArray(2)
+        if (!EGL14.eglInitialize(dpy, ver, 0, ver, 1)) throw RuntimeException("egl")
+        val cfgAttr = intArrayOf(
+            EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+            EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT, EGL14.EGL_NONE
+        )
+        val cfgs = arrayOfNulls<EGLConfig>(1)
+        val n = IntArray(1)
+        if (!EGL14.eglChooseConfig(dpy, cfgAttr, 0, cfgs, 0, 1, n, 0) || n[0] <= 0) throw RuntimeException("cfg")
+        ctx = EGL14.eglCreateContext(dpy, cfgs[0], EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0)
+        srf = EGL14.eglCreatePbufferSurface(dpy, cfgs[0], intArrayOf(EGL14.EGL_WIDTH, w, EGL14.EGL_HEIGHT, h, EGL14.EGL_NONE), 0)
+        if (!EGL14.eglMakeCurrent(dpy, srf, srf, ctx)) throw RuntimeException("current")
+        prog = program(
+            "uniform mat4 uMVP; uniform mat4 uST; attribute vec4 aPos; attribute vec4 aTex; varying vec2 vTex;" +
+                "void main(){ gl_Position = uMVP * aPos; vTex = (uST * aTex).xy; }",
+            "#extension GL_OES_EGL_image_external : require\nprecision mediump float; varying vec2 vTex; uniform samplerExternalOES sTex;" +
+                "void main(){ gl_FragColor = texture2D(sTex, vTex); }"
+        )
+        val t = IntArray(1)
+        GLES20.glGenTextures(1, t, 0)
+        tex = t[0]
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, tex)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        cbThread.start()
+        st = SurfaceTexture(tex)
+        st.setOnFrameAvailableListener(this, Handler(cbThread.looper))
+        surface = Surface(st)
+    }
+
+    private fun program(vs: String, fs: String): Int {
+        fun sh(type: Int, src: String): Int {
+            val id = GLES20.glCreateShader(type)
+            GLES20.glShaderSource(id, src)
+            GLES20.glCompileShader(id)
+            val ok = IntArray(1)
+            GLES20.glGetShaderiv(id, GLES20.GL_COMPILE_STATUS, ok, 0)
+            if (ok[0] == 0) throw RuntimeException("shader")
+            return id
+        }
+        val p = GLES20.glCreateProgram()
+        GLES20.glAttachShader(p, sh(GLES20.GL_VERTEX_SHADER, vs))
+        GLES20.glAttachShader(p, sh(GLES20.GL_FRAGMENT_SHADER, fs))
+        GLES20.glLinkProgram(p)
+        val ok = IntArray(1)
+        GLES20.glGetProgramiv(p, GLES20.GL_LINK_STATUS, ok, 0)
+        if (ok[0] == 0) throw RuntimeException("link")
+        return p
+    }
+
+    override fun onFrameAvailable(s: SurfaceTexture?) {
+        synchronized(lock) { ready = true; lock.notifyAll() }
+    }
+
+    /** Antes de soltar el cuadro del decodificador hacia la superficie. */
+    fun expectFrame() { synchronized(lock) { ready = false } }
+
+    /** Espera el cuadro, lo dibuja reducido y lo copia a [dst] (ARGB, de arriba hacia abajo). */
+    fun grab(dst: IntArray, timeoutMs: Long) {
+        synchronized(lock) {
+            val end = System.currentTimeMillis() + timeoutMs
+            while (!ready) {
+                val left = end - System.currentTimeMillis()
+                if (left <= 0) throw RuntimeException("timeout")
+                lock.wait(left)
+            }
+            ready = false
+        }
+        st.updateTexImage()
+        st.getTransformMatrix(stM)
+        GLES20.glViewport(0, 0, w, h)
+        GLES20.glClearColor(0f, 0f, 0f, 1f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        GLES20.glUseProgram(prog)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, tex)
+        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(prog, "uMVP"), 1, false, mvp, 0)
+        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(prog, "uST"), 1, false, stM, 0)
+        val pl = GLES20.glGetAttribLocation(prog, "aPos")
+        val tl = GLES20.glGetAttribLocation(prog, "aTex")
+        verts.position(0)
+        GLES20.glVertexAttribPointer(pl, 3, GLES20.GL_FLOAT, false, 20, verts)
+        GLES20.glEnableVertexAttribArray(pl)
+        verts.position(3)
+        GLES20.glVertexAttribPointer(tl, 2, GLES20.GL_FLOAT, false, 20, verts)
+        GLES20.glEnableVertexAttribArray(tl)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        pix.rewind()
+        GLES20.glReadPixels(0, 0, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pix)
+        val ib = pix.rewind().let { pix.asIntBuffer() }
+        for (y in 0 until h) {
+            ib.position((h - 1 - y) * w)
+            ib.get(row, 0, w)
+            val o = y * w
+            for (x in 0 until w) {
+                val p = row[x]
+                dst[o + x] = 0xFF000000.toInt() or (p and 0xFF00FF00.toInt()) or ((p shr 16) and 0xFF) or ((p and 0xFF) shl 16)
+            }
+        }
+    }
+
+    fun release() {
+        try { surface.release() } catch (e: Exception) { }
+        try { st.release() } catch (e: Exception) { }
+        try { cbThread.quitSafely() } catch (e: Exception) { }
+        try {
+            if (dpy != EGL14.EGL_NO_DISPLAY) {
+                EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+                if (srf != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(dpy, srf)
+                if (ctx != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(dpy, ctx)
+                EGL14.eglTerminate(dpy)
+            }
+        } catch (e: Exception) { }
+        dpy = EGL14.EGL_NO_DISPLAY
+    }
+}
+
+/**
  * Decodificador de video secuencial: lee el archivo una vez, de principio a fin, y entrega cada cuadro como ARGB
  * ya reducido. Es decenas de veces más rápido que pedir cada cuadro suelto con MediaMetadataRetriever.
+ * Primero intenta la vía por GPU (funciona en todos los teléfonos); si falla, la de imágenes YUV.
+ * Se debe usar siempre desde el mismo hilo en el que se abrió.
  */
 class SeqDecoder(private val ctx: Context, private val uri: Uri, private val reqLong: Int) {
     private val ex = MediaExtractor()
+    private var trackFmt: MediaFormat? = null
     private var dec: MediaCodec? = null
+    private var gl: GlGrab? = null
     private val info = MediaCodec.BufferInfo()
     private var inDone = false
     private var outDone = false
@@ -455,26 +617,57 @@ class SeqDecoder(private val ctx: Context, private val uri: Uri, private val req
     fun open(): Boolean {
         ex.setDataSource(ctx, uri, null)
         var tr = -1
-        var fmt: MediaFormat? = null
         for (i in 0 until ex.trackCount) {
             val f = ex.getTrackFormat(i)
-            if ((f.getString(MediaFormat.KEY_MIME) ?: "").startsWith("video/")) { tr = i; fmt = f; break }
+            if ((f.getString(MediaFormat.KEY_MIME) ?: "").startsWith("video/")) { tr = i; trackFmt = f; break }
         }
-        if (tr < 0 || fmt == null) return false
+        if (tr < 0) return false
         ex.selectTrack(tr)
-        val dc = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
-        try { fmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible) } catch (e: Exception) { }
-        dc.configure(fmt, null, null, 0)
-        dc.start()
+        for (m in arrayOf("gl", "buf")) {
+            try {
+                setup(m == "gl")
+                if (next()) { seekTo(0); return true }
+            } catch (e: Throwable) { }
+            teardown()
+            try { ex.seekTo(0, MediaExtractor.SEEK_TO_PREVIOUS_SYNC) } catch (e: Exception) { }
+        }
+        return false
+    }
+
+    private fun setup(useGl: Boolean) {
+        val f = trackFmt!!
+        inDone = false; outDone = false; count = 0; fw = 0; fh = 0
+        val dc = MediaCodec.createDecoderByType(f.getString(MediaFormat.KEY_MIME)!!)
         dec = dc
-        return true
+        if (useGl) {
+            try { f.setInteger(MediaFormat.KEY_ROTATION, 0) } catch (e: Exception) { }
+            val vw = f.getInteger(MediaFormat.KEY_WIDTH)
+            val vh = f.getInteger(MediaFormat.KEY_HEIGHT)
+            val k = Math.min(1f, reqLong.toFloat() / Math.max(vw, vh))
+            val ow = Math.max(2, Math.round(vw * k)); val oh = Math.max(2, Math.round(vh * k))
+            val g = GlGrab(ow, oh)
+            gl = g
+            fw = ow; fh = oh
+            cur = IntArray(ow * oh); prv = IntArray(ow * oh)
+            dc.configure(f, g.surface, null, 0)
+        } else {
+            try { f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible) } catch (e: Exception) { }
+            dc.configure(f, null, null, 0)
+        }
+        dc.start()
+    }
+
+    private fun teardown() {
+        try { dec?.stop() } catch (e: Exception) { }
+        try { dec?.release() } catch (e: Exception) { }
+        dec = null
+        try { gl?.release() } catch (e: Exception) { }
+        gl = null
     }
 
     fun release() {
-        try { dec?.stop() } catch (e: Exception) { }
-        try { dec?.release() } catch (e: Exception) { }
+        teardown()
         try { ex.release() } catch (e: Exception) { }
-        dec = null
     }
 
     /** Salta a la posición (al cuadro clave anterior); los siguientes cuadros se decodifican desde ahí. */
@@ -486,6 +679,8 @@ class SeqDecoder(private val ctx: Context, private val uri: Uri, private val req
         outDone = false
         count = 0
     }
+
+    private fun swap() { val t = prv; prv = cur; cur = t }
 
     /**
      * Siguiente cuadro en orden de reproducción. Tras true: [cur] = cuadro nuevo, [prv] = el anterior.
@@ -507,14 +702,28 @@ class SeqDecoder(private val ctx: Context, private val uri: Uri, private val req
             if (oi >= 0) {
                 spins = 0
                 val eos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+                val want = info.size > 0 && info.presentationTimeUs >= skipBelowUs
                 var got = false
-                if (info.size > 0 && info.presentationTimeUs >= skipBelowUs) {
-                    val img = dc.getOutputImage(oi)
-                    if (img == null) { dc.releaseOutputBuffer(oi, false); throw IllegalStateException("sin imagen") }
-                    try { convert(img); got = true } finally { img.close() }
-                    pts = info.presentationTimeUs
+                val g = gl
+                if (g != null) {
+                    if (want) {
+                        g.expectFrame()
+                        dc.releaseOutputBuffer(oi, true)
+                        swap()
+                        g.grab(cur, 2500)
+                        count++
+                        pts = info.presentationTimeUs
+                        got = true
+                    } else dc.releaseOutputBuffer(oi, false)
+                } else {
+                    if (want) {
+                        val img = dc.getOutputImage(oi)
+                        if (img == null) { dc.releaseOutputBuffer(oi, false); throw IllegalStateException("sin imagen") }
+                        try { convert(img); got = true } finally { img.close() }
+                        pts = info.presentationTimeUs
+                    }
+                    dc.releaseOutputBuffer(oi, false)
                 }
-                dc.releaseOutputBuffer(oi, false)
                 if (eos) outDone = true
                 if (got) return true
             } else if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
@@ -540,7 +749,7 @@ class SeqDecoder(private val ctx: Context, private val uri: Uri, private val req
         val k = Math.min(1f, reqLong.toFloat() / Math.max(cw, ch))
         val ow = Math.max(2, Math.round(cw * k)); val oh = Math.max(2, Math.round(ch * k))
         if (ow != fw || oh != fh) { fw = ow; fh = oh; cur = IntArray(ow * oh); prv = IntArray(ow * oh); count = 0 }
-        else { val t = prv; prv = cur; cur = t }
+        else swap()
         count++
         val pl = img.planes
         yArr = bulk(pl[0].buffer, yArr); uArr = bulk(pl[1].buffer, uArr); vArr = bulk(pl[2].buffer, vArr)

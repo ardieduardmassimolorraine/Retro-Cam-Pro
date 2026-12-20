@@ -41,13 +41,26 @@ class Prefs(ctx: Context) {
     var dateStamp: Boolean
         get() = sp.getBoolean("dateStamp", false)
         set(v) { sp.edit().putBoolean("dateStamp", v).apply() }
-    /** Errores de video antiguo (cortes, rayas, manchitas): 0 = apagado, 1 leve, 2 medio, 3 fuerte. */
-    var errLevel: Int
-        get() = sp.getInt("errLevel", 0)
-        set(v) { sp.edit().putInt("errLevel", v).apply() }
+    /** Errores de video antiguo: cada uno se activa por separado (apagados por defecto) y comparten una intensidad. */
+    var errTear: Boolean
+        get() = sp.getBoolean("errTear", false)
+        set(v) { sp.edit().putBoolean("errTear", v).apply() }
+    var errDust: Boolean
+        get() = sp.getBoolean("errDust", false)
+        set(v) { sp.edit().putBoolean("errDust", v).apply() }
+    var errFlick: Boolean
+        get() = sp.getBoolean("errFlick", false)
+        set(v) { sp.edit().putBoolean("errFlick", v).apply() }
+    /** 0..100 */
+    var errAmt: Int
+        get() = sp.getInt("errAmt", 60)
+        set(v) { sp.edit().putInt("errAmt", v).apply() }
     var grid: Boolean
         get() = sp.getBoolean("grid", false)
         set(v) { sp.edit().putBoolean("grid", v).apply() }
+    var realSize: Boolean
+        get() = sp.getBoolean("realSize", false)
+        set(v) { sp.edit().putBoolean("realSize", v).apply() }
     var extraNoise: Boolean
         get() = sp.getBoolean("extraNoise", false)
         set(v) { sp.edit().putBoolean("extraNoise", v).apply() }
@@ -63,6 +76,10 @@ class Prefs(ctx: Context) {
     var timer: Int
         get() = sp.getInt("timer", 0)
         set(v) { sp.edit().putInt("timer", v).apply() }
+    /** Fotos seguidas por disparo: 0 = una sola; 3, 5, 8, 10, 20. */
+    var burst: Int
+        get() = sp.getInt("burst", 0)
+        set(v) { sp.edit().putInt("burst", v).apply() }
     /** 0 = OFF, 1 = AUTO, 2 = ON */
     var flash: Int
         get() = sp.getInt("flash", 0)

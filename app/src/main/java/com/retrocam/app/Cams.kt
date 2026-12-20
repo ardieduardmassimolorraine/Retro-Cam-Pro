@@ -548,7 +548,31 @@ object Cams {
             split=null, yr=1912,
             blocky=false, B=4, blk=0.0f,
             dust=true, events="flicker", glitch=false, flashfx=0.0f, gb=false, pix=false,
-            audio=AudioProfile(300.0f, 2800.0f, 8000, 8, 1.2f, true, 0.008f, 0.006f, 0.0f))
+            audio=AudioProfile(300.0f, 2800.0f, 8000, 8, 1.2f, true, 0.008f, 0.006f, 0.0f)),
+        Cam(id="flip06", name="FLIP 06", nameEn="FLIP 06", tag="VGA · celular de tapa", tagEn="VGA · flip phone",
+            mp="0.3 MP", iso="ISO 100", sw=0xFFB79CC8.toInt(), w=208, h=272,
+            sat=0.84f, con=1.06f, tint=floatArrayOf(1.02f, 0.97f, 1.06f),
+            noise=0.1f, cn=0.04f, vig=0.4f, chroma=1, bleed=0,
+            scan=false, bw=false, leak=false, vhs=false, fisheye=false, film=false,
+            gain=1.1f, lift=12.0f, ghost=0.32f, vfps=12, snd="digital",
+            tsColor=0xFFFF9A3C.toInt(), tsShadow=0xCC000000.toInt(), jq=0.35f, outW=720,
+            hud="FLIP CAM · VGA", cat="cel", sharp=0.18f, bloom=0.12f, aeK=0.9f, vs=240, osd="Menú",
+            split=floatArrayOf(0.0f, 1.0f, 2.0f, 3.0f, 2.0f, -3.0f), yr=2006,
+            blocky=true, B=4, blk=0.24f,
+            dust=false, events=null, glitch=false, flashfx=0.0f, gb=false, pix=false,
+            audio=AudioProfile(320.0f, 3100.0f, 8000, 10, 1.1f, true, 0.0012f, 0.0f, 0.0f)),
+        Cam(id="droid10", name="ANDROID 10", nameEn="ANDROID 10", tag="2 MP · celular barato 2010", tagEn="2 MP · budget phone 2010",
+            mp="2 MP", iso="ISO 400", sw=0xFF8FBF7A.toInt(), w=288, h=384,
+            sat=1.12f, con=0.96f, tint=floatArrayOf(0.98f, 1.03f, 0.96f),
+            noise=0.14f, cn=0.06f, vig=0.5f, chroma=1, bleed=1,
+            scan=false, bw=false, leak=false, vhs=false, fisheye=false, film=false,
+            gain=1.12f, lift=8.0f, ghost=0.22f, vfps=20, snd="digital",
+            tsColor=0xFFFFFFFF.toInt(), tsShadow=0xB3000000.toInt(), jq=0.5f, outW=960,
+            hud="DROID CAM · 2MP", cat="cel", sharp=0.35f, bloom=0.06f, aeK=0.8f, vs=320, osd="Cámara",
+            split=floatArrayOf(0.0f, 0.0f, 3.0f, -2.0f, -3.0f, 4.0f), yr=2010,
+            blocky=true, B=8, blk=0.12f,
+            dust=false, events=null, glitch=false, flashfx=0.0f, gb=false, pix=false,
+            audio=AudioProfile(200.0f, 4800.0f, 16000, 11, 0.9f, true, 0.002f, 0.0f, 0.0f))
     )
     fun byId(id: String?): Cam = all.firstOrNull { it.id == id } ?: all[0]
 }

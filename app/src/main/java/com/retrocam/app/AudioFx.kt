@@ -43,6 +43,8 @@ object Voices {
     init {
         /* celulares y juguetes: estrechos, nasales, saturados */
         m["nokia"] = Voice(peakHz = 1900f, peakDb = 7f, peakQ = 1.3f, highDb = -6f, clip = .75f, agc = .95f, agcRelease = .25f, gate = .02f, level = 1.1f)
+        m["flip06"] = Voice(peakHz = 2100f, peakDb = 6f, peakQ = 1.1f, highDb = -7f, lowDb = -4f, lowHz = 300f, clip = .6f, agc = 1f, agcRelease = .3f, gate = .015f, level = 1.05f)
+        m["droid10"] = Voice(peakHz = 1500f, peakDb = 3f, peakQ = .9f, highDb = -3f, lowDb = -2f, lowHz = 200f, clip = .8f, agc = .9f, agcRelease = .35f, gate = .01f, level = 1.1f)
         m["phone05"] = Voice(peakHz = 2300f, peakDb = 8f, peakQ = 1.2f, highDb = -5f, clip = .6f, agc = 1f, agcRelease = .3f, gate = .015f, level = 1.1f)
         m["mini"] = Voice(peakHz = 2600f, peakDb = 9f, peakQ = 1.5f, clip = 1f, agc = 1f, agcRelease = .2f, level = 1.15f)
         m["fisheye"] = Voice(lowDb = 5f, lowHz = 320f, peakHz = 1400f, peakDb = 5f, highDb = -7f, clip = .4f, agc = .9f, agcRelease = .35f, verb = .08f, verbDecay = .2f)
@@ -273,13 +275,13 @@ class AudioFx(cam: Cam, level: Int, private val sr: Int, private val err: Int = 
         val attack = 1.0 - Math.exp(-1.0 / (.01 * sr))
         val release = Math.exp(-1.0 / (.3 * sr))
         val wow = prof.wow.toDouble() * (if (fxK > 1.0) 1.3 else if (fxK < 1.0) .6 else 1.0)
-        val hiss = prof.hiss.toDouble() * hissK
+        val hiss = prof.hiss.toDouble() * hissK * .5
         val rmsA = 1.0 - Math.exp(-1.0 / (.06 * sr))
         val agcAtk = Math.exp(-1.0 / (.04 * sr))
         val agcRel = Math.exp(-1.0 / (max(.05, v.agcRelease.toDouble()) * sr))
         val agcMix = v.agc.toDouble()
         val target = .16
-        val maxG = 6.0 + 18.0 * agcMix
+        val maxG = 5.0 + 7.0 * agcMix
         val verbMix = (v.verb * (if (fxK > 1.0) 1.15 else if (fxK < 1.0) .6 else 1.0)).toDouble()
         val windAmp = v.wind.toDouble() * fxK
         val crackP = v.crackle.toDouble() * fxK * 0.00012 * (when (err) { 0 -> .3; 1 -> .5; 2 -> .8; else -> 1.0 })
@@ -309,7 +311,7 @@ class AudioFx(cam: Cam, level: Int, private val sr: Int, private val err: Int = 
             val a2 = x * x
             rms += (a2 - rms) * rmsA
             if (agcMix > 0.0) {
-                val cur = sqrt(rms) + 1e-5
+                val cur = max(sqrt(rms), .03) + 1e-5
                 val want = (target / cur).coerceIn(.35, maxG)
                 agcG = if (want < agcG) want + (agcG - want) * agcAtk else want + (agcG - want) * agcRel
                 x *= 1.0 + (agcG - 1.0) * agcMix

@@ -30,9 +30,16 @@ class Fx(
     val adj: Adj = Adj(),
     var extraNoise: Boolean = false,
     var flashLive: Boolean = false,
-    /** Errores de video antiguo: 0 apagado (por defecto), 1 leve, 2 medio, 3 fuerte. */
-    var errLevel: Int = 0
-)
+    /** Errores de video antiguo (todos apagados por defecto): cortes/desplazamientos, manchitas/rayas, parpadeos. */
+    var errTear: Boolean = false,
+    var errDust: Boolean = false,
+    var errFlick: Boolean = false,
+    /** Intensidad de los errores activados, 0..1. */
+    var errAmt: Float = .6f
+) {
+    /** Nivel (0..3) que usa el audio para sus caídas y chasquidos: 0 si no hay ningún error activado. */
+    fun audioErr(): Int = if (!(errTear || errDust || errFlick)) 0 else if (errAmt < .34f) 1 else if (errAmt < .67f) 2 else 3
+}
 
 object Lvl {
     fun res(l: Int) = when (l) { 1 -> 1.4f; 3 -> .66f; else -> 1.12f }
@@ -79,10 +86,23 @@ class Pipeline {
             return if (land) intArrayOf(h, w) else intArrayOf(w, h)
         }
 
+        /** Opción "tamaño real": las fotos salen con los megapíxeles reales de cada cámara (Nokia 0.3 MP, etc.). */
+        @Volatile var realSize = false
+
+        private fun realMp(cam: Cam): Float? =
+            Regex("([0-9]+(?:[.,][0-9]+)?)\\s*MP").find(cam.mp)?.groupValues?.get(1)?.replace(',', '.')?.toFloatOrNull()
+
         /** Tamaño final de la foto guardada. */
         fun outSize(cam: Cam, land: Boolean): IntArray {
-            val pw = cam.outW
-            val ph = Math.round(cam.outW.toFloat() * cam.h / cam.w)
+            var pw = cam.outW
+            var ph = Math.round(cam.outW.toFloat() * cam.h / cam.w)
+            val mp = if (realSize) realMp(cam) else null
+            if (mp != null) {
+                val area = mp.coerceIn(.1f, 12f) * 1_000_000f
+                val w = Math.sqrt((area * cam.w / cam.h).toDouble()).toFloat()
+                pw = Math.round(w / 2f) * 2
+                ph = Math.round(w * cam.h / cam.w / 2f) * 2
+            }
             return if (land) intArrayOf(ph, pw) else intArrayOf(pw, ph)
         }
 
@@ -188,18 +208,18 @@ class Pipeline {
             System.arraycopy(px, 0, out, 0, W * H)
         }
         val now = System.currentTimeMillis()
-        if (live) updateEvents(cam, now) else { evtK = 1f; evtGlitch = false }
+        if (live) updateEvents(cam, now, fx) else { evtK = 1f; evtGlitch = false }
         val noiseMult = (if (fx.extraNoise) 1.6f else 1f) * Lvl.noise(fx.level)
         sensorPass(out, W, H, cam, fx, noiseMult, true, live)
-        if (cam.dust && fx.errLevel >= 3) drawDust(out, W, H)
+        if (cam.dust && fx.errDust) drawDust(out, W, H, fx.errAmt)
         if (cam.flashfx > 0f) drawFlashFx(out, W, H, cam.flashfx)
-        if (live && fx.errLevel > 0 && (cam.vhs || evtGlitch)) glitch(out, W, H, cam, fx.errLevel)
+        if (live && fx.errTear && (cam.vhs || evtGlitch)) glitch(out, W, H, cam, fx.errAmt)
         return out
     }
 
     fun resetGhost() { ghostBuf = IntArray(0) }
 
-    private fun updateEvents(cam: Cam, n: Long) {
+    private fun updateEvents(cam: Cam, n: Long, fx: Fx) {
         val t = cam.events
         if (t == null) { evtK = 1f; evtGlitch = false; return }
         if (n > evtNext) {
@@ -207,8 +227,8 @@ class Pipeline {
             evtNext = n + 3500 + (rnd.nextFloat() * 7500).toLong()
         }
         if (n < evtUntil) {
-            evtK = if (t == "flicker") .65f + rnd.nextFloat() * .6f else 1f
-            evtGlitch = true
+            evtK = if (t == "flicker" && fx.errFlick) 1f - (1f - (.65f + rnd.nextFloat() * .6f)) * (.4f + .6f * fx.errAmt) else 1f
+            evtGlitch = fx.errTear
         } else { evtK = 1f; evtGlitch = false }
     }
 
@@ -534,7 +554,7 @@ class Pipeline {
         d[i] = (255 shl 24) or (r shl 16) or (g shl 8) or b
     }
 
-    private fun drawDust(d: IntArray, W: Int, H: Int) {
+    private fun drawDust(d: IntArray, W: Int, H: Int, amt: Float) {
         if (specksKey != "${W}x$H") {
             specksKey = "${W}x$H"
             val l = ArrayList<Speck>()
@@ -550,13 +570,15 @@ class Pipeline {
             }
             specks = l
         }
-        for (s in specks) {
+        val nShow = Math.round(6 + amt * 28f).coerceIn(1, specks.size)
+        for ((si, s) in specks.withIndex()) {
+            if (si >= nShow) break
             val cr = if (s.dark) 0x14 else 0xf2
             val cg = if (s.dark) 0x10 else 0xec
             val cb = if (s.dark) 0x0a else 0xd8
-            for (yy in s.y until min(H, s.y + s.h)) for (xx in s.x until min(W, s.x + s.w)) blendPx(d, yy * W + xx, cr, cg, cb, s.a)
+            for (yy in s.y until min(H, s.y + s.h)) for (xx in s.x until min(W, s.x + s.w)) blendPx(d, yy * W + xx, cr, cg, cb, s.a * (.4f + .7f * amt))
         }
-        if (rnd.nextFloat() < .08f) {
+        if (rnd.nextFloat() < .08f * amt) {
             val x = (rnd.nextFloat() * W).toInt()
             if (x in 0 until W) for (y in 0 until H) blendPx(d, y * W + x, 0xf2, 0xec, 0xd8, .35f)
         }
@@ -588,19 +610,19 @@ class Pipeline {
         }
     }
 
-    private fun glitch(d: IntArray, W: Int, H: Int, cam: Cam, lvl: Int) {
+    private fun glitch(d: IntArray, W: Int, H: Int, cam: Cam, amt: Float) {
         val g = evtGlitch
-        val kp = when (lvl) { 1 -> .4f; 2 -> .75f; else -> 1f }
-        val ka = when (lvl) { 1 -> .3f; 2 -> .65f; else -> 1f }
+        val kp = .15f + .85f * amt
+        val ka = .2f + .8f * amt
         if (rnd.nextFloat() >= (if (g) .9f else .3f) * kp) return
-        val bands = Math.max(1, Math.round(((if (g) 3 else 1) + (rnd.nextFloat() * 2).toInt()) * (if (lvl >= 3) 1f else .5f)))
+        val bands = Math.max(1, Math.round(((if (g) 3 else 1) + (rnd.nextFloat() * 2).toInt()) * (.4f + .6f * amt)))
         val amp = (if (g) 40f else 10f) * W / 320f * ka
         val row = IntArray(W)
         for (k in 0 until bands) {
             val by = (rnd.nextFloat() * H).toInt()
             val bh = ((6f + rnd.nextFloat() * (if (g) 46f else 20f)) * H / 420f).toInt().coerceAtLeast(2)
             val offs = (rnd.nextFloat() * amp - amp / 2f).toInt()
-            val inv = lvl >= 3 && cam.glitch && g && rnd.nextFloat() < .4f
+            val inv = amt > .75f && cam.glitch && g && rnd.nextFloat() < .4f
             for (y in by until min(H, by + bh)) {
                 val base = y * W
                 for (x in 0 until W) {

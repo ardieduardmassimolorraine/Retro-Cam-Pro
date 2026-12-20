@@ -12,7 +12,7 @@ import android.view.View
 /** Ilustración de cada cámara (dibujada a mano con formas): se ve en las tarjetas y en el editor. */
 object CamArt {
     fun kind(c: Cam): String = when (c.id) {
-        "nokia", "phone05", "cyber" -> "phone"
+        "nokia", "phone05", "cyber", "flip06", "droid10" -> "phone"
         "minidv", "hi8", "vhs", "vhsreal", "found", "backrooms", "cursed", "infernal", "lost" -> "camcorder"
         "film8", "bnfilm", "noir", "techni" -> "cine"
         "kodak65" -> "slr"

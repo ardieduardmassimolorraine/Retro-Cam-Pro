@@ -16,7 +16,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Guarda fotos y videos en la galería del teléfono, carpeta "RetroCam". */
+/** Guarda fotos y videos juntos en la galería del teléfono: DCIM/RetroCam. */
 object MediaSaver {
     const val FOLDER = "RetroCam"
 
@@ -34,7 +34,7 @@ object MediaSaver {
                 val cv = ContentValues()
                 cv.put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                 cv.put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                cv.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/" + FOLDER)
+                cv.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DCIM + "/" + FOLDER)
                 cv.put(MediaStore.MediaColumns.IS_PENDING, 1)
                 val uri = ctx.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv) ?: return null
                 ctx.contentResolver.openOutputStream(uri)?.use { bmp.compress(fmt, quality, it) }
@@ -43,7 +43,7 @@ object MediaSaver {
                 ctx.contentResolver.update(uri, done, null, null)
                 return uri
             } else {
-                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), FOLDER)
+                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), FOLDER)
                 dir.mkdirs()
                 val f = File(dir, name)
                 FileOutputStream(f).use { bmp.compress(fmt, quality, it) }
@@ -62,13 +62,13 @@ object MediaSaver {
                 val cv = ContentValues()
                 cv.put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                 cv.put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
-                cv.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/" + FOLDER)
+                cv.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DCIM + "/" + FOLDER)
                 cv.put(MediaStore.MediaColumns.IS_PENDING, 1)
                 val uri = ctx.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cv) ?: return null
                 val pfd = ctx.contentResolver.openFileDescriptor(uri, "rw") ?: return null
                 return VideoOut(uri, null, pfd, name)
             } else {
-                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), FOLDER)
+                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), FOLDER)
                 dir.mkdirs()
                 val f = File(dir, name)
                 return VideoOut(null, f, null, name)

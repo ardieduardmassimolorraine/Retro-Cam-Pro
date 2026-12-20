@@ -35,6 +35,9 @@ class GalleryActivity : AppCompatActivity() {
     private lateinit var prefs: Prefs
     private lateinit var grid: GridView
     private lateinit var filterRow: LinearLayout
+    private lateinit var typeRow: LinearLayout
+    private lateinit var camScroll: android.widget.HorizontalScrollView
+    private lateinit var gridHost: SwipeLayout
     private lateinit var title: TextView
     private lateinit var empty: TextView
     private lateinit var viewer: FrameLayout
@@ -45,7 +48,9 @@ class GalleryActivity : AppCompatActivity() {
     private val ui = Handler(Looper.getMainLooper())
     private var all: List<MediaSaver.Item> = emptyList()
     private var shown: List<MediaSaver.Item> = emptyList()
-    private var filter = "all"
+    private var typeFilter = "all"
+    private var camFilter = ""
+    private var camSections: List<String> = listOf("")
     private var current: MediaSaver.Item? = null
     private val cache = LruCache<String, Bitmap>(80)
 
@@ -110,10 +115,15 @@ class GalleryActivity : AppCompatActivity() {
         head.addView(title, lp(0, WRAP).also { it.weight = 1f })
         col.addView(head, lp(MATCH, WRAP))
 
+        /* arriba: solo FOTOS / VIDEOS; debajo: una fila de secciones con el nombre de cada cámara */
+        typeRow = hRow(this)
+        typeRow.setPadding(dp(12), 0, dp(12), dp(8))
+        col.addView(typeRow, lp(MATCH, WRAP))
         filterRow = hRow(this)
-        val fs = hScroll(this, filterRow)
-        fs.setPadding(dp(10), 0, dp(10), dp(6))
-        col.addView(fs, lp(MATCH, WRAP))
+        camScroll = hScroll(this, filterRow)
+        camScroll.setPadding(dp(12), 0, dp(12), dp(8))
+        camScroll.clipToPadding = false
+        col.addView(camScroll, lp(MATCH, WRAP))
 
         val frame = FrameLayout(this)
         grid = GridView(this)
@@ -122,7 +132,10 @@ class GalleryActivity : AppCompatActivity() {
         grid.verticalSpacing = dp(3)
         grid.setPadding(dp(3), dp(3), dp(3), dp(3))
         grid.clipToPadding = false
-        frame.addView(grid, FrameLayout.LayoutParams(MATCH, MATCH))
+        gridHost = SwipeLayout(this)
+        gridHost.onSwipe = { d -> stepSection(d) }
+        gridHost.addView(grid, FrameLayout.LayoutParams(MATCH, MATCH))
+        frame.addView(gridHost, FrameLayout.LayoutParams(MATCH, MATCH))
         empty = label(this, T.t("Aún no hay fotos ni videos.\nToma uno con el obturador.", "No photos or videos yet.\nTake one with the shutter."), 14f, C_DIM)
         empty.gravity = Gravity.CENTER
         empty.visibility = View.GONE
@@ -171,28 +184,67 @@ class GalleryActivity : AppCompatActivity() {
         }
     }
 
+    private fun typeItems(): List<MediaSaver.Item> = when (typeFilter) {
+        "photo" -> all.filter { !it.video }
+        "video" -> all.filter { it.video }
+        else -> all
+    }
+
     private fun buildFilters() {
-        filterRow.removeAllViews()
-        fun add(key: String, text: String) {
-            filterRow.addView(chip(this, text, filter == key) { filter = key; buildFilters(); applyFilter() }, lp(WRAP, WRAP, 0, 0, dp(6), 0))
+        /* tipo */
+        typeRow.removeAllViews()
+        fun addType(key: String, text: String) {
+            val c = chip(this, text, typeFilter == key) { typeFilter = key; buildFilters(); applyFilter() }
+            typeRow.addView(c, lp(0, WRAP, 0, 0, dp(6), 0).also { it.weight = 1f })
         }
-        add("all", T.t("TODAS", "ALL") + " · " + all.size)
-        add("photo", T.t("FOTOS", "PHOTOS") + " · " + all.count { !it.video })
-        add("video", "VIDEOS · " + all.count { it.video })
-        val ids = all.map { it.camId }.filter { it.isNotEmpty() }.distinct()
-        for (id in ids) {
-            val c = Cams.all.firstOrNull { it.id == id } ?: continue
-            add("cam:$id", (if (T.en) c.nameEn else c.name) + " · " + all.count { it.camId == id })
+        addType("all", T.t("TODO", "ALL") + " · " + all.size)
+        addType("photo", T.t("FOTOS", "PHOTOS") + " · " + all.count { !it.video })
+        addType("video", "VIDEOS · " + all.count { it.video })
+
+        /* secciones por cámara (solo las que tienen algo en este tipo) */
+        val items = typeItems()
+        val ids = Cams.all.map { it.id }.filter { id -> items.any { it.camId == id } }
+        camSections = listOf("") + ids
+        if (!camSections.contains(camFilter)) camFilter = ""
+        filterRow.removeAllViews()
+        for (id in camSections) {
+            val sel = id == camFilter
+            val cam = Cams.all.firstOrNull { it.id == id }
+            val name = if (cam == null) T.t("TODAS LAS CÁMARAS", "ALL CAMERAS") else (if (T.en) cam.nameEn else cam.name)
+            val n = if (cam == null) items.size else items.count { it.camId == id }
+            val acc = cam?.sw ?: C_TEXT
+            val t = label(this, "$name · $n", 12f, if (sel) 0xFF0B0B0E.toInt() else C_TEXT, true)
+            t.letterSpacing = .04f
+            t.gravity = Gravity.CENTER
+            t.setPadding(dp(14), dp(9), dp(14), dp(9))
+            t.background = if (sel) roundBg(acc, 100, this, acc, 1) else roundBg(0x14FFFFFF, 100, this, (acc and 0x00FFFFFF) or 0x80000000.toInt(), 1)
+            t.tag = id
+            t.setOnClickListener { camFilter = id; buildFilters(); applyFilter() }
+            filterRow.addView(t, lp(WRAP, WRAP, 0, 0, dp(7), 0))
+        }
+        camScroll.post {
+            for (i in 0 until filterRow.childCount) {
+                val v = filterRow.getChildAt(i)
+                if (v.tag == camFilter) { camScroll.smoothScrollTo(Math.max(0, v.left - dp(60)), 0); break }
+            }
         }
     }
 
+    /** Deslizar la cuadrícula a un lado cambia a la cámara siguiente / anterior. */
+    private fun stepSection(d: Int) {
+        val i = camSections.indexOf(camFilter)
+        val n = i + d
+        if (n < 0 || n >= camSections.size) return
+        camFilter = camSections[n]
+        buildFilters()
+        applyFilter()
+        grid.translationX = if (d > 0) grid.width * .3f else -grid.width * .3f
+        grid.alpha = .3f
+        grid.animate().translationX(0f).alpha(1f).setDuration(180).start()
+    }
+
     private fun applyFilter() {
-        shown = when {
-            filter == "photo" -> all.filter { !it.video }
-            filter == "video" -> all.filter { it.video }
-            filter.startsWith("cam:") -> all.filter { it.camId == filter.substring(4) }
-            else -> all
-        }
+        shown = typeItems().let { l -> if (camFilter.isEmpty()) l else l.filter { it.camId == camFilter } }
         title.text = T.t("GALERÍA", "GALLERY") + "  ·  " + shown.size
         empty.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
         adapter.notifyDataSetChanged()

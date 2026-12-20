@@ -82,13 +82,7 @@ class AdjustPanel(
         }
         root.addView(lv, lp(MATCH, WRAP))
 
-        root.addView(label(ctx, T.t("ERRORES DE VIDEO ANTIGUO", "OLD-VIDEO GLITCHES"), 11f, C_DIM, true), lp(WRAP, WRAP, 0, ctx.dp(10), 0, ctx.dp(4)))
-        val er = hRow(ctx)
-        val en = listOf("OFF", T.t("LEVE", "LIGHT"), T.t("MEDIO", "MEDIUM"), T.t("FUERTE", "STRONG"))
-        for (i in 0..3) {
-            er.addView(chip(ctx, en[i], fx.errLevel == i) { fx.errLevel = i; prefs.errLevel = i; persist(); build() }, lp(0, WRAP, 0, 0, ctx.dp(6), 0).also { it.weight = 1f })
-        }
-        root.addView(er, lp(MATCH, WRAP))
+        root.addView(ErrorsPanel.build(ctx, prefs, fx, C_ACC) { onChange() }, lp(MATCH, WRAP, 0, ctx.dp(12), 0, ctx.dp(4)))
 
         val a = fx.adj
         root.addView(slider(ctx, "EV", -2f, 2f, .25f, fx.ev, { String.format("%+.2f", it) }) { fx.ev = it; persist() })

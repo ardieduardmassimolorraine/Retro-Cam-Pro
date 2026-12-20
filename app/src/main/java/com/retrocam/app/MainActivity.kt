@@ -131,7 +131,8 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         engine.fx.ev = prefs.ev
         engine.fx.adj.set(prefs.loadAdj())
         engine.fx.extraNoise = prefs.extraNoise
-        engine.fx.errLevel = prefs.errLevel
+        engine.fx.loadErrors(prefs)
+        Pipeline.realSize = prefs.realSize
         buildUi()
         applyCam(engine.cam, false)
         refreshTop()
@@ -362,7 +363,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         val zoomBox = tbChip()
         zoomChip = label(this, "1.0×", 11f, C_TEXT, true)
         zoomBox.addView(zoomChip)
-        zoomBox.setOnClickListener { cycleZoom() }
+        zoomBox.setOnClickListener { showZoomMenu(zoomBox) }
         top.addView(zoomBox, lp(WRAP, WRAP, 0, 0, dp(6), 0))
 
         val edBox = tbChip()
@@ -745,6 +746,16 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         }
     }
 
+    /** Marca la cámara elegida sin reconstruir la fila: se queda en la posición donde la tocaste. */
+    private fun refreshEmuSel() {
+        for (i in 0 until emuRow.childCount) {
+            val v = emuRow.getChildAt(i)
+            val c = Cams.byId(v.tag as? String ?: continue)
+            val sel = c.id == engine.cam.id
+            v.background = roundBg(if (sel) 0x1AFFFFFF else 0x0FFFFFFF, 18, this, if (sel) c.sw else C_LINE, 1)
+        }
+    }
+
     private fun toggleDrawer(mode: String) {
         if (drawerOpen && drawerMode == mode) setDrawer(false)
         else {
@@ -789,10 +800,10 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         if (engine.isRecording || counting) return
         val i = Cams.all.indexOfFirst { it.id == engine.cam.id }
         val n = (i + d + Cams.all.size) % Cams.all.size
-        applyCam(Cams.all[n], true)
+        applyCam(Cams.all[n], true, true)
     }
 
-    private fun applyCam(c: Cam, rebuild: Boolean) {
+    private fun applyCam(c: Cam, rebuild: Boolean, scroll: Boolean = false) {
         engine.cam = c
         prefs.camId = c.id
         engine.resetGhost()
@@ -816,10 +827,10 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         vf.stampText = if (prefs.dateStamp) Stamp.text(c, prefs.eraDate) else null
         vf.invalidate()
         if (rebuild) {
-            buildEmuRow()
+            refreshEmuSel()
             buildTuneParams()
             selectTune(tuneKey)
-            scrollToSelected()
+            if (scroll) scrollToSelected()
         }
     }
 
@@ -851,11 +862,25 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         engine.fx.flashLive = engine.front && prefs.flash == 2
     }
 
-    private fun cycleZoom() {
+    /** Selector de zoom: una lista 1× · 1.5× · 2× · 3× · 4×; al elegir, el zoom se desliza hasta ahí (sube o baja). */
+    private fun showZoomMenu(anchor: View) {
         val steps = floatArrayOf(1f, 1.5f, 2f, 3f, 4f)
-        var n = steps[0]
-        for (s in steps) if (s > engine.zoom + .02f) { n = s; break }
-        glideZoom(n)
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.background = roundBg(0xF2121217.toInt(), 16, this, C_LINE2, 1)
+        box.setPadding(dp(6), dp(6), dp(6), dp(6))
+        val pw = android.widget.PopupWindow(box, WRAP, WRAP, true)
+        pw.elevation = dp(8).toFloat()
+        for (st in steps) {
+            val cur = Math.abs(engine.zoom - st) < .08f
+            val t = label(this, if (st == st.toInt().toFloat()) "${st.toInt()}×" else String.format("%.1f×", st), 14f, if (cur) 0xFF0B0B0E.toInt() else C_TEXT, true)
+            t.gravity = Gravity.CENTER
+            t.setPadding(dp(22), dp(9), dp(22), dp(9))
+            t.background = if (cur) roundBg(C_TEXT, 100, this) else null
+            t.setOnClickListener { pw.dismiss(); glideZoom(st) }
+            box.addView(t, lp(WRAP, WRAP, 0, dp(1), 0, dp(1)))
+        }
+        pw.showAsDropDown(anchor, 0, dp(6))
     }
 
     /** Zoom que se desliza suave hasta el valor (como el zoom de una cámara de verdad). */
@@ -954,43 +979,10 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         }
         box.addView(row(lv))
 
-        val tm = hRow(this)
-        tm.addView(label(this, T.t("Temporizador", "Timer"), 14.5f), lp(0, WRAP).also { it.weight = 1f })
-        val tmChips = ArrayList<TextView>()
-        val tv = intArrayOf(0, 3, 10)
-        for (i in tv.indices) {
-            val c = chip(this, if (tv[i] == 0) "OFF" else "${tv[i]}s", prefs.timer == tv[i]) { }
-            tmChips.add(c)
-            tm.addView(c, lp(WRAP, WRAP, dp(4), 0, 0, 0))
-        }
-        for ((idx, c) in tmChips.withIndex()) {
-            c.setOnClickListener {
-                prefs.timer = tv[idx]
-                for ((j, o) in tmChips.withIndex()) paintChip(o, j == idx)
-            }
-        }
-        box.addView(row(tm))
+        box.addView(row(choiceRow(T.t("Temporizador", "Timer"), intArrayOf(0, 3, 5, 8, 10), { if (it == 0) "OFF" else "${it}s" }, prefs.timer) { prefs.timer = it }))
+        box.addView(row(choiceRow(T.t("Multi fotos (ráfaga)", "Multi photo (burst)"), intArrayOf(0, 3, 5, 8, 10, 20), { if (it == 0) "OFF" else "$it" }, prefs.burst) { prefs.burst = it }))
 
-        val er = LinearLayout(this)
-        er.orientation = LinearLayout.VERTICAL
-        er.addView(label(this, T.t("Errores de video antiguo", "Old-video glitches"), 14.5f))
-        er.addView(label(this, T.t("Cortes, desplazamientos y rayas. Apagado = imagen limpia.", "Tears, shifts and scratches. Off = clean image."), 10.5f, C_DIM), lp(WRAP, WRAP, 0, dp(2), 0, dp(8)))
-        val erRow = hRow(this)
-        val erNames = listOf("OFF", T.t("LEVE", "LIGHT"), T.t("MEDIO", "MEDIUM"), T.t("FUERTE", "STRONG"))
-        val erChips = ArrayList<TextView>()
-        for (i in 0..3) {
-            val c = chip(this, erNames[i], prefs.errLevel == i) { }
-            erChips.add(c)
-            erRow.addView(c, lp(0, WRAP, 0, 0, dp(6), 0).also { it.weight = 1f })
-        }
-        for ((idx, c) in erChips.withIndex()) {
-            c.setOnClickListener {
-                prefs.errLevel = idx
-                engine.fx.errLevel = idx
-                for ((j, o) in erChips.withIndex()) paintChip(o, j == idx)
-            }
-        }
-        er.addView(erRow, lp(MATCH, WRAP))
+        val er = ErrorsPanel.build(this, prefs, engine.fx, engine.cam.sw) { }
         box.addView(row(er))
 
         box.addView(sectionTitle(T.t("PANTALLA Y SONIDO", "SCREEN AND SOUND")))
@@ -1001,6 +993,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         box.addView(sectionTitle(T.t("FOTOS Y VIDEOS", "PHOTOS AND VIDEOS")))
         box.addView(row(switchRow(T.t("Fecha de la época de cada cámara", "Era date for each camera"), prefs.eraDate) { prefs.eraDate = it; applyCam(engine.cam, false) }))
         box.addView(row(switchRow(T.t("Imprimir fecha en fotos y videos", "Print date on photos and videos"), prefs.dateStamp) { prefs.dateStamp = it; applyCam(engine.cam, false) }))
+        box.addView(row(switchRow(T.t("Tamaño real de cada cámara (ej. Nokia 0.3 MP)", "Real size of each camera (e.g. Nokia 0.3 MP)"), prefs.realSize) { prefs.realSize = it; Pipeline.realSize = it }))
         box.addView(row(switchRow(T.t("Más ruido", "Extra noise"), prefs.extraNoise) { prefs.extraNoise = it; engine.fx.extraNoise = it }))
         box.addView(row(switchRow(T.t("Espejo en cámara frontal", "Mirror front camera"), prefs.mirror) { prefs.mirror = it }))
 
@@ -1033,6 +1026,29 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
 
         box.addView(label(this, "RetroCam 11.0 · Kotlin", 11f, C_DIM), lp(WRAP, WRAP, 0, dp(14), 0, 0))
         showSheet(this, box, .88f)
+    }
+
+    /** Título + fila de opciones (una sola elección). */
+    private fun choiceRow(title: String, values: IntArray, fmtv: (Int) -> String, current: Int, onPick: (Int) -> Unit): LinearLayout {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.addView(label(this, title, 14.5f), lp(WRAP, WRAP, 0, 0, 0, dp(8)))
+        val r = hRow(this)
+        val chips = ArrayList<TextView>()
+        for (v in values) {
+            val c = chip(this, fmtv(v), v == current) { }
+            chips.add(c)
+            r.addView(c, lp(0, WRAP, 0, 0, dp(5), 0).also { it.weight = 1f })
+        }
+        for ((idx, c) in chips.withIndex()) {
+            c.setPadding(dp(4), dp(8), dp(4), dp(8))
+            c.setOnClickListener {
+                onPick(values[idx])
+                for ((j, o) in chips.withIndex()) paintChip(o, j == idx)
+            }
+        }
+        box.addView(r, lp(MATCH, WRAP))
+        return box
     }
 
     private fun paintChip(c: TextView, sel: Boolean) {
@@ -1068,7 +1084,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         if (videoMode) {
             if (engine.isRecording) stopVideo() else runTimer { startVideo() }
         } else {
-            runTimer { takePhoto() }
+            runTimer { takePhotos() }
         }
     }
 
@@ -1077,6 +1093,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         if (t <= 0) { then(); return }
         counting = true
         var n = t
+        countTxt.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 96f)
         countTxt.visibility = View.VISIBLE
         val step = object : Runnable {
             override fun run() {
@@ -1094,7 +1111,24 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         step.run()
     }
 
-    private fun takePhoto() {
+    /** Foto simple o ráfaga (3/5/8/10/20 fotos seguidas, con contador). */
+    private fun takePhotos() {
+        val n = if (prefs.burst > 1) prefs.burst else 1
+        if (n == 1) { takePhoto(null); return }
+        counting = true
+        var i = 0
+        fun next() {
+            if (i >= n) { counting = false; countTxt.visibility = View.GONE; return }
+            i++
+            countTxt.visibility = View.VISIBLE
+            countTxt.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 54f)
+            countTxt.text = "$i/$n"
+            takePhoto { ui.postDelayed({ next() }, 150) }
+        }
+        next()
+    }
+
+    private fun takePhoto(after: (() -> Unit)?) {
         val screenFlash = engine.front && prefs.flash == 2
         if (screenFlash) {
             whiteFlash.visibility = View.VISIBLE
@@ -1102,16 +1136,16 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
             engine.fx.flashLive = true
         }
         ui.postDelayed({
-            if (prefs.sound) sfx.play(engine.cam.snd)
+            if (prefs.sound) sfx.play("digital")
             engine.takePhoto { res ->
                 engine.fx.flashLive = false
                 if (screenFlash) whiteFlash.visibility = View.GONE
                 if (res.uri != null) {
                     if (res.thumb != null) { lastThumb = res.thumb; thumb.setImageBitmap(res.thumb); thumb.visibility = View.VISIBLE }
-                    Toast.makeText(this, T.t("Foto capturada · guardada en RetroCam", "Photo captured · saved to RetroCam"), Toast.LENGTH_SHORT).show()
                 } else {
                     Toast.makeText(this, T.t("No se pudo guardar la foto", "Could not save the photo"), Toast.LENGTH_LONG).show()
                 }
+                after?.invoke()
             }
             if (!screenFlash) {
                 whiteFlash.visibility = View.VISIBLE
@@ -1143,8 +1177,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
 
     private fun stopVideo() {
         ui.removeCallbacks(recTick)
-        engine.setTorch(false)
-        engine.fx.flashLive = false
+        applyTorch()
         shutter.rec = false
         shutter.invalidate()
         recPill.text = T.t("Guardando…", "Saving…")
@@ -1152,7 +1185,6 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
             recPill.visibility = View.GONE
             if (prefs.sound) sfx.play("recOff")
             if (uri != null) {
-                Toast.makeText(this, T.t("Video guardado en RetroCam", "Video saved to RetroCam"), Toast.LENGTH_SHORT).show()
                 try {
                     val bmp = vf.bmp
                     if (bmp != null) { val cp = bmp.copy(Bitmap.Config.ARGB_8888, false); lastThumb = cp; thumb.setImageBitmap(cp); thumb.visibility = View.VISIBLE }
