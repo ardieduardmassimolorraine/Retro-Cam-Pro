@@ -33,7 +33,8 @@ class Voice(
     val crackle: Float = 0f,     // chasquidos (película / placa)
     val dropout: Float = 0f,     // caídas de cinta por segundo
     val level: Float = 1f,       // volumen final
-    val pitch: Float = 1f        // 1 = normal; <1 baja el tono de forma estable (voz poseída)
+    val pitch: Float = 1f,       // 1 = normal; <1 baja el tono de forma estable (voz poseída)
+    val dream: Boolean = false   // cadena de ensueño: lejano, difuso, flotando
 )
 
 object Voices {
@@ -46,7 +47,7 @@ object Voices {
         m["flip06"] = Voice(peakHz = 2100f, peakDb = 6f, peakQ = 1.1f, highDb = -7f, lowDb = -4f, lowHz = 300f, clip = .6f, agc = 1f, agcRelease = .3f, gate = .015f, level = 1.05f)
         m["droid10"] = Voice(peakHz = 1500f, peakDb = 3f, peakQ = .9f, highDb = -3f, lowDb = -2f, lowHz = 200f, clip = .8f, agc = .9f, agcRelease = .35f, gate = .01f, level = 1.1f)
         m["toycam"] = Voice(peakHz = 2000f, peakDb = 8f, peakQ = 1.4f, highDb = -8f, lowDb = -6f, lowHz = 400f, clip = .85f, agc = 1f, agcRelease = .25f, gate = .02f, level = 1.0f)
-        m["dream"] = Voice(lowDb = -3f, lowHz = 200f, peakHz = 2800f, peakDb = 3f, peakQ = .8f, highDb = 6f, highHz = 3500f, agc = .5f, agcRelease = 1.2f, verb = .5f, verbDecay = .55f, level = 1f)
+        m["dream"] = Voice(lowDb = -2f, lowHz = 180f, highDb = -9f, highHz = 2800f, agc = .55f, agcRelease = 1.6f, level = .95f, dream = true)
         m["phone05"] = Voice(peakHz = 2300f, peakDb = 8f, peakQ = 1.2f, highDb = -5f, clip = .6f, agc = 1f, agcRelease = .3f, gate = .015f, level = 1.1f)
         m["mini"] = Voice(peakHz = 2600f, peakDb = 9f, peakQ = 1.5f, clip = 1f, agc = 1f, agcRelease = .2f, level = 1.15f)
         m["fisheye"] = Voice(lowDb = 5f, lowHz = 320f, peakHz = 1400f, peakDb = 5f, highDb = -7f, clip = .4f, agc = .9f, agcRelease = .35f, verb = .08f, verbDecay = .2f)
@@ -162,6 +163,45 @@ private class AllPass(val len: Int, val g: Double) {
     }
 }
 
+
+/** Ensueño: sonido lejano y difuso (pre-retardo + cola larga muy oscura + coro lento), no una simple reverb seca. */
+private class DreamFx(sr: Int) {
+    private val s = sr / 44100.0
+    private val pre = DoubleArray((.045 * sr).toInt() + 2); private var pw = 0
+    private val combs = arrayOf(
+        Comb((1687 * s).toInt(), .89, .62), Comb((1931 * s).toInt(), .89, .62), Comb((2113 * s).toInt(), .88, .62),
+        Comb((2371 * s).toInt(), .88, .62), Comb((2617 * s).toInt(), .87, .62), Comb((2903 * s).toInt(), .87, .62))
+    private val aps = arrayOf(AllPass((556 * s).toInt(), .55), AllPass((441 * s).toInt(), .55), AllPass((341 * s).toInt(), .55), AllPass((225 * s).toInt(), .55))
+    private val wetLp = Biquad(1, 2300.0, sr.toDouble(), .7)
+    private val wetHp = Biquad(0, 220.0, sr.toDouble(), .7)
+    private val ch = DoubleArray(4096); private var cw = 0
+    private val sr_ = sr
+    private var t = 0L
+    fun p(x: Double): Double {
+        /* coro/vibrato muy lento: la voz flota */
+        ch[cw] = x
+        val d = (.011 + .0045 * sin(2.0 * PI * .27 * t / sr_) + .002 * sin(2.0 * PI * .61 * t / sr_)) * sr_
+        var rp = cw - d
+        while (rp < 0) rp += ch.size
+        val i0 = rp.toInt() % ch.size; val i1 = (i0 + 1) % ch.size
+        val fr = rp - Math.floor(rp)
+        val dry = ch[i0] * (1 - fr) + ch[i1] * fr
+        cw = (cw + 1) % ch.size
+        t++
+        /* pre-retardo y cola */
+        pre[pw] = dry
+        val pr = (pw + 1) % pre.size
+        val xin = pre[pr]
+        pw = (pw + 1) % pre.size
+        var w = 0.0
+        for (c in combs) w += c.p(xin)
+        w *= .13
+        for (a in aps) w = a.p(w)
+        w = wetHp.p(wetLp.p(w))
+        return tanh(dry * .5 + w * 1.7)
+    }
+}
+
 /** Cambio de tono estable con dos cabezas y fundido (sin saltos): ratio < 1 baja el tono. */
 private class PitchShift(private val ratio: Double, sr: Int) {
     private val size = 8192
@@ -208,6 +248,7 @@ class AudioFx(cam: Cam, level: Int, private val sr: Int, private val err: Int = 
     private val eqPeak: Biquad?
     private val eqHigh: Biquad?
     private val windLp = Biquad(1, 180.0, sr.toDouble(), .7)
+    private val dreamFx: DreamFx? = if (v.dream) DreamFx(sr) else null
     private val shifter: PitchShift? = if (v.pitch != 1f) PitchShift(v.pitch.toDouble(), sr) else null
     private val drive: Double
     private val norm: Double
@@ -341,6 +382,7 @@ class AudioFx(cam: Cam, level: Int, private val sr: Int, private val err: Int = 
                 for (ap in aps) w = ap.p(w)
                 x += w * verbMix * 2.2
             }
+            if (dreamFx != null) x = dreamFx.p(x)
             /* tono bajo estable */
             if (shifter != null) x = shifter.p(x)
             /* wow: retardo modulado */

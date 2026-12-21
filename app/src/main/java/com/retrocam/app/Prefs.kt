@@ -78,6 +78,11 @@ class Prefs(ctx: Context) {
     var grid: Boolean
         get() = sp.getBoolean("grid", false)
         set(v) { sp.edit().putBoolean("grid", v).apply() }
+    /** true = conservar el audio original del teléfono (sin el sonido de la cámara). */
+    var origAudio: Boolean
+        get() = sp.getBoolean("origAudio", false)
+        set(v) { sp.edit().putBoolean("origAudio", v).apply() }
+
     var realSize: Boolean
         get() = sp.getBoolean("realSize", false)
         set(v) { sp.edit().putBoolean("realSize", v).apply() }
@@ -87,6 +92,15 @@ class Prefs(ctx: Context) {
     var mirror: Boolean
         get() = sp.getBoolean("mirror", true)
         set(v) { sp.edit().putBoolean("mirror", v).apply() }
+    /** Marca de agua: 0 = abajo, 1 = centro con diseño. */
+    var wmPos: Int
+        get() = sp.getInt("wmPos", 0)
+        set(v) { sp.edit().putInt("wmPos", v).apply() }
+    /** Diseño de la marca de agua centrada: 0 clásico, 1 elegante, 2 neón, 3 título VHS. */
+    var wmStyle: Int
+        get() = sp.getInt("wmStyle", 1)
+        set(v) { sp.edit().putInt("wmStyle", v).apply() }
+
     var watermark: String
         get() = sp.getString("watermark", "") ?: ""
         set(v) { sp.edit().putString("watermark", v).apply() }

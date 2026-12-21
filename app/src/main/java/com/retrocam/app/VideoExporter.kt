@@ -172,7 +172,7 @@ class VideoExporter(
                 return done
             }
 
-            /* ---- cuadros ---- */
+            /* ---- cuadros: 3 etapas en paralelo (decodificar | imagen retro | sello + YUV + codificador) ---- */
             val pipe = Pipeline()
             pipe.aeM = 1f
             val d0 = Pipeline.dims(cam, land, fx.level)
@@ -185,78 +185,136 @@ class VideoExporter(
             val reqLong = Math.max(480, (Math.max(d0[0], d0[1]) * 1.6f).toInt())
             val frameUs = 1_000_000L / fps
             var pbm: Bitmap? = null
-            var out = IntArray(0)
-            var emitted = 0
 
-            /** Un cuadro de salida: motor de imagen → sello → YUV → codificador. */
-            fun emit(i: Int, src: IntArray, sw: Int, sh: Int, rotDeg: Int): Boolean {
-                val dispLand = if (rotDeg == 90 || rotDeg == 270) sh >= sw else sw >= sh
-                val dd = Pipeline.dims(cam, dispLand, fx.level)
-                if (out.size != dd[0] * dd[1]) out = IntArray(dd[0] * dd[1])
-                pipe.frame(src, sw, sh, rotDeg, false, 1f, cam, dispLand, fx, true, out)
-                val old = pbm
-                val bm: Bitmap = if (old != null && old.width == dd[0] && old.height == dd[1]) old else {
-                    old?.recycle()
-                    val nb = Bitmap.createBitmap(dd[0], dd[1], Bitmap.Config.ARGB_8888)
-                    pbm = nb
-                    nb
+            val abort = java.util.concurrent.atomic.AtomicBoolean(false)
+            val errMsg = java.util.concurrent.atomic.AtomicReference<String?>(null)
+            val framesIn = java.util.concurrent.atomic.AtomicInteger(0)
+            val qSrc = java.util.concurrent.ArrayBlockingQueue<FrameJob>(2)
+            val qOut = java.util.concurrent.ArrayBlockingQueue<FrameJob>(2)
+            val srcPool = java.util.concurrent.ConcurrentLinkedQueue<IntArray>()
+            val outPool = java.util.concurrent.ConcurrentLinkedQueue<IntArray>()
+            val poison = FrameJob(-1, IntArray(0), 0, 0)
+
+            fun obtain(pool: java.util.concurrent.ConcurrentLinkedQueue<IntArray>, size: Int): IntArray {
+                var b2 = pool.poll()
+                while (b2 != null && b2.size != size) b2 = pool.poll()
+                return b2 ?: IntArray(size)
+            }
+            fun putJob(q: java.util.concurrent.ArrayBlockingQueue<FrameJob>, j: FrameJob): Boolean {
+                while (!abort.get()) {
+                    if (q.offer(j, 200, java.util.concurrent.TimeUnit.MILLISECONDS)) return true
                 }
-                bm.setPixels(out, 0, dd[0], 0, 0, dd[0], dd[1])
-                fcv.drawBitmap(bm, null, dst, paint)
-                Stamp.draw(fcv, W, H, cam, prefs, false, true)
-                fb.getPixels(fpx, 0, W, 0, 0, W, H)
-                var idx = -1
-                var tries = 0
-                while (idx < 0 && tries < 400) {
-                    idx = ve.dequeueInputBuffer(10_000)
-                    if (idx < 0) { drain(false); tries++ }
-                }
-                if (idx < 0) return false
-                val img = ve.getInputImage(idx)
-                if (img != null) fillYuv(img, fpx, W, H)
-                ve.queueInputBuffer(idx, 0, W * H * 3 / 2, i * frameUs, 0)
-                drain(false)
-                emitted++
-                if (i % 2 == 0) progress(i.toFloat() / nFrames)
-                return true
+                return false
             }
 
-            /* Vía rápida: decodificador secuencial (cada cuadro del video se decodifica una sola vez). */
-            val seq = SeqDecoder(ctx, uri, reqLong)
-            try {
-                if (seq.open()) {
-                    var nextI = 0
-                    var pts0 = -1L
-                    while (nextI < nFrames && seq.next()) {
-                        if (cancelled()) return Result(null, "cancel")
-                        if (pts0 < 0) pts0 = seq.pts
-                        val p = seq.pts - pts0
-                        while (nextI < nFrames) {
-                            val tgt = (nextI.toLong() * frameUs * speed).toLong()
-                            if (tgt >= p) break
-                            val arr = if (seq.hasPrev) seq.prv else seq.cur
-                            if (!emit(nextI, arr, seq.fw, seq.fh, rot)) return Result(null, "codec")
+            /* etapa 3: dibuja, estampa, convierte a YUV y codifica */
+            val encThread = Thread {
+                try {
+                    while (!abort.get()) {
+                        val j = qOut.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS) ?: continue
+                        if (j.i < 0) break
+                        val old = pbm
+                        val bm: Bitmap = if (old != null && old.width == j.w && old.height == j.h) old else {
+                            old?.recycle()
+                            val nb = Bitmap.createBitmap(j.w, j.h, Bitmap.Config.ARGB_8888)
+                            pbm = nb
+                            nb
+                        }
+                        bm.setPixels(j.buf, 0, j.w, 0, 0, j.w, j.h)
+                        outPool.add(j.buf)
+                        fcv.drawBitmap(bm, null, dst, paint)
+                        Stamp.draw(fcv, W, H, cam, prefs, false, true)
+                        fb.getPixels(fpx, 0, W, 0, 0, W, H)
+                        var idx = -1
+                        var tries = 0
+                        while (idx < 0 && tries < 400 && !abort.get()) {
+                            idx = ve.dequeueInputBuffer(10_000)
+                            if (idx < 0) { drain(false); tries++ }
+                        }
+                        if (idx < 0) { errMsg.compareAndSet(null, "codec"); abort.set(true); break }
+                        val img = ve.getInputImage(idx)
+                        if (img != null) fillYuv(img, fpx, W, H)
+                        ve.queueInputBuffer(idx, 0, W * H * 3 / 2, j.i * frameUs, 0)
+                        drain(false)
+                        if (j.i % 2 == 0) progress(j.i.toFloat() / nFrames)
+                    }
+                } catch (t: Throwable) {
+                    errMsg.compareAndSet(null, t.message ?: t.javaClass.simpleName)
+                    abort.set(true)
+                }
+            }
+            encThread.start()
+
+            /* etapa 2: la imagen retro (se reparte entre varios núcleos) */
+            fun stageA(i: Int, src: IntArray, sw: Int, sh: Int, rotDeg: Int): Boolean {
+                val dispLand = if (rotDeg == 90 || rotDeg == 270) sh >= sw else sw >= sh
+                val dd = Pipeline.dims(cam, dispLand, fx.level)
+                val ob = obtain(outPool, dd[0] * dd[1])
+                pipe.frame(src, sw, sh, rotDeg, false, 1f, cam, dispLand, fx, true, ob)
+                framesIn.incrementAndGet()
+                return putJob(qOut, FrameJob(i, ob, dd[0], dd[1]))
+            }
+
+            fun stopAll() { abort.set(true) }
+
+            /* etapa 1: decodificador secuencial en su propio hilo (cada cuadro se decodifica una sola vez) */
+            var decError: Throwable? = null
+            val decThread = Thread {
+                val seq = SeqDecoder(ctx, uri, reqLong)
+                try {
+                    if (seq.open()) {
+                        fun submit(i: Int, arr: IntArray): Boolean {
+                            val n = seq.fw * seq.fh
+                            val cp = obtain(srcPool, n)
+                            System.arraycopy(arr, 0, cp, 0, n)
+                            return putJob(qSrc, FrameJob(i, cp, seq.fw, seq.fh))
+                        }
+                        var nextI = 0
+                        var pts0 = -1L
+                        while (nextI < nFrames && !abort.get() && seq.next()) {
+                            if (pts0 < 0) pts0 = seq.pts
+                            val p = seq.pts - pts0
+                            while (nextI < nFrames) {
+                                val tgt = (nextI.toLong() * frameUs * speed).toLong()
+                                if (tgt >= p) break
+                                val arr = if (seq.hasPrev) seq.prv else seq.cur
+                                if (!submit(nextI, arr)) return@Thread
+                                nextI++
+                            }
+                        }
+                        while (nextI < nFrames && seq.fw > 0 && !abort.get()) {
+                            if (!submit(nextI, seq.cur)) return@Thread
                             nextI++
                         }
                     }
-                    /* los cuadros que quedan usan el último cuadro decodificado */
-                    while (nextI < nFrames && seq.fw > 0) {
-                        if (cancelled()) return Result(null, "cancel")
-                        if (!emit(nextI, seq.cur, seq.fw, seq.fh, rot)) return Result(null, "codec")
-                        nextI++
-                    }
+                } catch (e: Throwable) {
+                    decError = e
+                } finally {
+                    seq.release()
+                    putJob(qSrc, poison)
                 }
-            } catch (e: Throwable) {
-                if (emitted > 0) return Result(null, e.message ?: "decoder")
-            } finally {
-                seq.release()
             }
+            decThread.start()
+
+            while (true) {
+                if (cancelled()) { stopAll(); break }
+                if (abort.get()) break
+                val j = qSrc.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS) ?: continue
+                if (j.i < 0) break
+                val okA = stageA(j.i, j.buf, j.w, j.h, rot)
+                srcPool.add(j.buf)
+                if (!okA) break
+            }
+            try { decThread.join() } catch (e: Exception) { }
+            if (cancelled()) { stopAll(); try { encThread.join() } catch (e: Exception) { }; return Result(null, "cancel") }
 
             /* Respaldo lento (si el decodificador del teléfono no entrega imágenes). */
-            if (emitted == 0) {
+            val decFailedMid = decError != null && framesIn.get() > 0
+            if (framesIn.get() == 0 && !abort.get()) {
                 var src = IntArray(0)
                 for (i in 0 until nFrames) {
-                    if (cancelled()) return Result(null, "cancel")
+                    if (cancelled()) { stopAll(); try { encThread.join() } catch (e: Exception) { }; return Result(null, "cancel") }
+                    if (abort.get()) break
                     val tUs = Math.min((i.toLong() * 1_000_000L / fps * speed).toLong(), durMs * 1000L - 1000L)
                     var sb: Bitmap? = null
                     try {
@@ -271,9 +329,16 @@ class VideoExporter(
                     if (src.size != sw * sh) src = IntArray(sw * sh)
                     sb.getPixels(src, 0, sw, 0, 0, sw, sh)
                     sb.recycle()
-                    if (!emit(i, src, sw, sh, 0)) return Result(null, "codec")
+                    if (!stageA(i, src, sw, sh, 0)) break
                 }
             }
+            /* termina la etapa 3 */
+            if (!abort.get()) putJob(qOut, poison)
+            try { encThread.join() } catch (e: Exception) { }
+            val failure = errMsg.get()
+            if (failure != null) return Result(null, failure)
+            if (framesIn.get() == 0) return Result(null, "decoder")
+            if (decFailedMid) return Result(null, "decoder")
             /* fin: espera al audio, abre el contenedor y vacía lo pendiente */
             audioThread.join()
             startMux()
@@ -483,7 +548,7 @@ class VideoExporter(
                             eosSent = true
                         } else {
                             System.arraycopy(pcm, off, blk, 0, chunk)
-                            fxa.process(blk, chunk)
+                            if (!prefs.origAudio) fxa.process(blk, chunk)
                             for (k in 0 until chunk) ib.putShort(blk[k])
                             ae.queueInputBuffer(ii, 0, chunk * 2, off.toLong() * 1_000_000L / sampleRate, 0)
                             off += chunk
@@ -865,3 +930,6 @@ class PcmSink(cap: Int) {
     @Volatile var size = 0
     @Volatile var done = false
 }
+
+/** Un cuadro que viaja entre las etapas de la exportación. */
+class FrameJob(val i: Int, val buf: IntArray, val w: Int, val h: Int)

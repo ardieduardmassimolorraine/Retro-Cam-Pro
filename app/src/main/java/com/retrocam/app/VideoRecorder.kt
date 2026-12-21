@@ -162,7 +162,7 @@ class VideoRecorder(
             while (running) {
                 val n = ar.read(buf, 0, buf.size)
                 if (n <= 0) continue
-                fx.process(buf, n)
+                if (!prefs.origAudio) fx.process(buf, n)
                 var off = 0
                 while (off < n && running) {
                     val idx = ae.dequeueInputBuffer(10_000)

@@ -2,6 +2,8 @@ package com.retrocam.app
 
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
 import java.util.Calendar
 
@@ -62,6 +64,170 @@ object Stamp {
         }
     }
 
+
+    /* ---------- dígitos de 7 segmentos (fechadores de cámaras de rollo y LCD) ---------- */
+    private val SEG = intArrayOf(0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F)
+
+    private fun isSegText(t: String): Boolean {
+        for (ch in t) if (!(ch.isDigit() || ch == ' ' || ch == '\'' || ch == ':' || ch == '.' || ch == '/')) return false
+        return true
+    }
+
+    private fun segWidth(t: String, h: Float): Float {
+        var w = 0f
+        for (ch in t) w += when {
+            ch.isDigit() -> h * .58f + h * .2f
+            ch == ' ' -> h * .4f
+            ch == '\'' -> h * .22f
+            ch == '/' -> h * .5f
+            else -> h * .26f
+        }
+        return w
+    }
+
+    /** Dibuja [t] con dígitos de 7 segmentos inclinados. [y] es la base. */
+    private fun segDraw(cv: Canvas, p: Paint, t: String, x: Float, y: Float, h: Float, align: Paint.Align, color: Int, glow: Boolean, ghost: Boolean) {
+        val total = segWidth(t, h)
+        val x0 = when (align) { Paint.Align.RIGHT -> x - total; Paint.Align.CENTER -> x - total / 2; else -> x }
+        val th = Math.max(1.6f, h * .13f)
+        val cw = h * .58f
+        val lo = th / 2f; val hi = cw - th / 2f
+        val top = -h + th / 2f; val mid = -h / 2f; val bot = -th / 2f
+        val old = p.style
+        p.style = Paint.Style.STROKE
+        p.strokeCap = Paint.Cap.ROUND
+        fun pass(width: Float, alpha: Int, lit: Boolean) {
+            p.strokeWidth = width
+            var cx = 0f
+            for (ch in t) {
+                if (ch.isDigit()) {
+                    val m = SEG[ch - '0']
+                    val ls = floatArrayOf(
+                        lo, top, hi, top,  hi, top, hi, mid,  hi, mid, hi, bot,  lo, bot, hi, bot,
+                        lo, mid, lo, bot,  lo, top, lo, mid,  lo, mid, hi, mid)
+                    val bits = intArrayOf(0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40)
+                    for (i in 0 until 7) {
+                        val on = (m and bits[i]) != 0
+                        if (on != lit) continue
+                        p.color = color
+                        p.alpha = alpha
+                        cv.drawLine(cx + ls[i * 4], ls[i * 4 + 1], cx + ls[i * 4 + 2], ls[i * 4 + 3], p)
+                    }
+                    cx += cw + h * .2f
+                } else when (ch) {
+                    ' ' -> cx += h * .4f
+                    '\'' -> { if (lit) { p.color = color; p.alpha = alpha; cv.drawLine(cx + h * .06f, -h, cx, -h * .72f, p) }; cx += h * .22f }
+                    '/' -> { if (lit) { p.color = color; p.alpha = alpha; cv.drawLine(cx + h * .42f, -h + th, cx + h * .08f, -th, p) }; cx += h * .5f }
+                    ':' -> { if (lit) { p.style = Paint.Style.FILL; p.color = color; p.alpha = alpha
+                        cv.drawCircle(cx + h * .1f, -h * .68f, th * .7f, p); cv.drawCircle(cx + h * .1f, -h * .32f, th * .7f, p); p.style = Paint.Style.STROKE }; cx += h * .26f }
+                    else -> { if (lit) { p.style = Paint.Style.FILL; p.color = color; p.alpha = alpha
+                        cv.drawCircle(cx + h * .1f, -th * .7f, th * .75f, p); p.style = Paint.Style.STROKE }; cx += h * .26f }
+                }
+            }
+        }
+        cv.save()
+        cv.translate(x0, y)
+        cv.skew(-.13f, 0f)
+        if (ghost) pass(th * .8f, 0x1E, false)
+        if (glow) pass(th * 2.8f, 0x33, true)
+        pass(th, 255, true)
+        cv.restore()
+        p.style = old
+        p.alpha = 255
+    }
+
+    /** Texto con contorno grueso (como los menús de pantalla de las videograbadoras). */
+    private fun outlined(cv: Canvas, p: Paint, t: String, x: Float, y: Float, align: Paint.Align, fill: Int, outline: Int, ow: Float) {
+        p.textAlign = align
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = ow
+        p.strokeJoin = Paint.Join.ROUND
+        p.color = outline
+        cv.drawText(t, x, y, p)
+        p.style = Paint.Style.FILL
+        p.color = fill
+        cv.drawText(t, x, y, p)
+    }
+
+    /** Marca de agua centrada con diseño. */
+    private fun centerMark(cv: Canvas, w: Int, h: Int, text: String, style: Int) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val cx = w / 2f; val cy = h / 2f
+        when (style) {
+            1 -> { /* ELEGANTE: texto espaciado entre dos filetes con rombos */
+                p.typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
+                p.textSize = Math.max(16f, w * .062f)
+                p.letterSpacing = .28f
+                p.textAlign = Paint.Align.CENTER
+                p.setShadowLayer(p.textSize * .12f, 0f, 1f, 0xAA000000.toInt())
+                p.color = 0xF2FFFFFF.toInt()
+                cv.drawText(text.uppercase(), cx, cy + p.textSize * .3f, p)
+                p.clearShadowLayer()
+                val tw = Math.min(w * .86f, p.measureText(text.uppercase()))
+                p.strokeWidth = Math.max(1.5f, w * .003f)
+                p.color = 0xCCFFFFFF.toInt()
+                val gap = p.textSize * .95f
+                cv.drawLine(cx - tw / 2, cy - gap, cx + tw / 2, cy - gap, p)
+                cv.drawLine(cx - tw / 2, cy + gap, cx + tw / 2, cy + gap, p)
+                val dm = p.textSize * .16f
+                for (yy in floatArrayOf(cy - gap, cy + gap)) {
+                    val d = Path(); d.moveTo(cx, yy - dm); d.lineTo(cx + dm, yy); d.lineTo(cx, yy + dm); d.lineTo(cx - dm, yy); d.close()
+                    p.style = Paint.Style.FILL; cv.drawPath(d, p)
+                }
+            }
+            2 -> { /* NEÓN: tubo rosa con brillo */
+                p.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                p.textSize = Math.max(16f, w * .075f)
+                p.letterSpacing = .08f
+                p.textAlign = Paint.Align.CENTER
+                val y = cy + p.textSize * .33f
+                for (i in 3 downTo 1) {
+                    p.style = Paint.Style.STROKE
+                    p.strokeWidth = p.textSize * .07f * i
+                    p.color = (0x22 + 0x10 * (4 - i) shl 24) or 0xFF2FB8
+                    cv.drawText(text, cx, y, p)
+                }
+                p.style = Paint.Style.FILL
+                p.color = 0xFFFFE6F7.toInt()
+                p.setShadowLayer(p.textSize * .35f, 0f, 0f, 0xFFFF2FB8.toInt())
+                cv.drawText(text, cx, y, p)
+                p.clearShadowLayer()
+            }
+            3 -> { /* TÍTULO VHS: grande, blanco con contorno y sombra azul/roja desplazada */
+                p.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                p.textSize = Math.max(18f, w * .09f)
+                p.letterSpacing = .05f
+                val y = cy + p.textSize * .33f
+                val o = Math.max(1.5f, w * .004f)
+                p.textAlign = Paint.Align.CENTER
+                p.color = 0x99FF2A2A.toInt(); cv.drawText(text, cx - o * 1.6f, y, p)
+                p.color = 0x992AB8FF.toInt(); cv.drawText(text, cx + o * 1.6f, y, p)
+                outlined(cv, p, text, cx, y, Paint.Align.CENTER, 0xFFF4F4F4.toInt(), 0xFF000000.toInt(), p.textSize * .16f)
+            }
+            else -> { /* CLÁSICO */
+                p.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                p.textSize = Math.max(16f, w * .06f)
+                p.textAlign = Paint.Align.CENTER
+                p.setShadowLayer(p.textSize * .15f, 0f, 2f, 0xCC000000.toInt())
+                p.color = 0xE6FFFFFF.toInt()
+                cv.drawText(text, cx, cy + p.textSize * .33f, p)
+                p.clearShadowLayer()
+            }
+        }
+    }
+
+    /** Pila de batería de videocámara. */
+    private fun battery(cv: Canvas, p: Paint, right: Float, top: Float, hgt: Float, color: Int) {
+        val wd = hgt * 1.9f
+        val body = RectF(right - wd - hgt * .16f, top, right - hgt * .16f, top + hgt)
+        p.style = Paint.Style.STROKE; p.strokeWidth = Math.max(1.5f, hgt * .14f); p.color = color
+        cv.drawRoundRect(body, hgt * .12f, hgt * .12f, p)
+        p.style = Paint.Style.FILL
+        cv.drawRect(right - hgt * .16f, top + hgt * .3f, right, top + hgt * .7f, p)
+        val seg = (wd - hgt * .5f) / 3f
+        for (i in 0 until 3) cv.drawRect(body.left + hgt * .2f + i * seg, top + hgt * .22f, body.left + hgt * .2f + i * seg + seg * .78f, top + hgt * .78f, p)
+    }
+
     fun draw(cv: Canvas, w: Int, h: Int, cam: Cam, prefs: Prefs, forceDate: Boolean = false, video: Boolean = false) {
         val wm = prefs.watermark
         val showDate = prefs.dateStamp || forceDate
@@ -78,6 +244,14 @@ object Stamp {
 
         fun put(t: String, x: Float, y: Float, align: Paint.Align, color: Int = main) {
             p.textAlign = align
+            if (st == 2) {
+                /* videograbadora: letras gruesas con contorno oscuro y un fantasma de color */
+                p.color = 0x55FF4040; p.style = Paint.Style.FILL
+                cv.drawText(t, x - off * .8f, y, p)
+                outlined(cv, p, t, x, y, align, color, 0xFF000000.toInt(), size * .2f)
+                p.style = Paint.Style.FILL
+                return
+            }
             if (st == 4) {
                 p.setShadowLayer(size * .5f, 0f, 0f, 0xCCFF8A00.toInt())
                 p.color = color
@@ -90,6 +264,12 @@ object Stamp {
             p.color = color
             cv.drawText(t, x, y, p)
             p.clearShadowLayer()
+        }
+
+        /** Una línea de fecha/hora: 7 segmentos en las de rollo y LCD, tipografía de pantalla en el resto. */
+        fun dline(t: String, x: Float, y: Float, al: Paint.Align) {
+            if ((st == 1 || st == 4) && isSegText(t)) segDraw(cv, p, t, x, y, size * 1.05f, al, if (st == 4) 0xFFFFB347.toInt() else cam.tsColor, true, st == 4)
+            else put(t, x, y, al)
         }
 
         var dateAlignRight = true
@@ -114,35 +294,41 @@ object Stamp {
             dateAlignRight = right
             val x = if (right) w - m else m
             val al = if (right) Paint.Align.RIGHT else Paint.Align.LEFT
-            val lh = size * 1.18f
+            val lh = size * 1.3f
             if (bottom) {
                 var y = h - m
-                for (i in lines.indices.reversed()) { put(lines[i], x, y, al); y -= lh }
+                for (i in lines.indices.reversed()) { dline(lines[i], x, y, al); y -= lh }
             } else {
                 var y = m + size
-                if (st == 2 && !right) y += lh * 1.2f
-                for (ln in lines) { put(ln, x, y, al); y += lh }
+                for (ln in lines) { dline(ln, x, y, al); y += lh }
             }
             p.letterSpacing = 0f
-            /* adornos del estilo */
-            if (st == 2) {
-                p.textSize = size * 1.1f
-                p.letterSpacing = .06f
-                val px = if (right && (pos == 2)) m else if (!right && pos == 3) w - m else m
-                put("PLAY ▶", px, m + size * 1.1f, if (px == m) Paint.Align.LEFT else Paint.Align.RIGHT)
-                p.letterSpacing = 0f
-            }
-            if (st == 3 && video) {
-                p.textSize = size
-                if (prefs.stampPos == 3) put("● REC", w - m, m + size, Paint.Align.RIGHT, 0xFFFF3B30.toInt())
-                else put("● REC", m, m + size, Paint.Align.LEFT, 0xFFFF3B30.toInt())
-            }
+        }
+        /* adornos de la pantalla de la videograbadora / videocámara, en el borde contrario a la fecha */
+        val decorTop = !(showDate && prefs.stampPos >= 2)
+        val dy = if (decorTop) m + size else h - m
+        if (st == 2) {
+            p.textSize = size * 1.1f
+            p.letterSpacing = .06f
+            put("PLAY ▶", m, dy, Paint.Align.LEFT)
+            put("SP", w - m, dy, Paint.Align.RIGHT)
+            p.letterSpacing = 0f
+        }
+        if (st == 3 && video) {
+            p.textSize = size
+            put("● REC", m, dy, Paint.Align.LEFT, 0xFFFF3B30.toInt())
+            battery(cv, p, w - m, dy - size * .85f, size * .85f, 0xFFFFFFFF.toInt())
         }
         if (wm.isNotEmpty()) {
-            p.textSize = Math.max(13f, w * .034f)
-            val onLeft = !(showDate && !dateAlignRight)
-            val x = if (onLeft) m else w - m
-            put(wm, x, h - m, if (onLeft) Paint.Align.LEFT else Paint.Align.RIGHT)
+            if (prefs.wmPos == 1) {
+                centerMark(cv, w, h, wm, prefs.wmStyle)
+            } else {
+                p.textSize = Math.max(13f, w * .034f)
+                val onLeft = !(showDate && !dateAlignRight)
+                val x = if (onLeft) m else w - m
+                p.style = Paint.Style.FILL
+                put(wm, x, h - m, if (onLeft) Paint.Align.LEFT else Paint.Align.RIGHT)
+            }
         }
     }
 }

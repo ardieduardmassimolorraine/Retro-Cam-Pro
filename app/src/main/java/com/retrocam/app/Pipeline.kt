@@ -670,7 +670,7 @@ class Pipeline {
 
 /** Reparte filas de una imagen entre varios hilos (el teléfono tiene 8 núcleos). */
 object Par {
-    val n: Int = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 2))
+    val n: Int = Math.max(1, Math.min(6, Runtime.getRuntime().availableProcessors() - 2))
     private val pool = java.util.concurrent.Executors.newFixedThreadPool(Math.max(1, n - 1)) { r ->
         Thread(r).also { it.isDaemon = true; it.priority = Thread.NORM_PRIORITY }
     }

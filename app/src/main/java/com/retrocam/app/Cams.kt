@@ -587,16 +587,16 @@ object Cams {
             audio=AudioProfile(420.0f, 2600.0f, 8000, 8, 1.3f, true, 0.003f, 0.008f, 0.0f)),
         Cam(id="dream", name="DREAM", nameEn="DREAM", tag="sueño · brillo etéreo", tagEn="dream · ethereal glow",
             mp="3 MP", iso="ISO 50", sw=0xFFC9B3F0.toInt(), w=312, h=416,
-            sat=1.08f, con=0.82f, tint=floatArrayOf(1.06f, 0.97f, 1.1f),
-            noise=0.035f, cn=0.0f, vig=0.55f, chroma=1, bleed=1,
+            sat=1.2f, con=0.66f, tint=floatArrayOf(1.1f, 0.96f, 1.16f),
+            noise=0.02f, cn=0.0f, vig=0.7f, chroma=2, bleed=2,
             scan=false, bw=false, leak=true, vhs=false, fisheye=false, film=false,
-            gain=1.06f, lift=22.0f, ghost=0.55f, vfps=24, snd="digital",
+            gain=1.12f, lift=36.0f, ghost=0.72f, vfps=20, snd="digital",
             tsColor=0xFFFFFFFF.toInt(), tsShadow=0x80704090.toInt(), jq=0.55f, outW=1080,
-            hud="DREAM · ∞", cat="film", sharp=0.0f, bloom=0.55f, aeK=0.6f, vs=416, osd="☾ DREAM",
-            split=floatArrayOf(2.0f, 0.0f, -2.0f, 6.0f, 3.0f, -5.0f), yr=2012,
+            hud="DREAM · ∞", cat="film", sharp=0.0f, bloom=1.0f, aeK=0.6f, vs=416, osd="☾ DREAM",
+            split=floatArrayOf(8.0f, -3.0f, 12.0f, 10.0f, 4.0f, -2.0f), yr=2012,
             blocky=false, B=4, blk=0.0f,
             dust=false, events=null, glitch=false, flashfx=0.0f, gb=false, pix=false,
-            audio=AudioProfile(90.0f, 9000.0f, 32000, 15, 0.5f, true, 0.0004f, 0.004f, 0.0f))
+            audio=AudioProfile(90.0f, 6500.0f, 22050, 15, 0.5f, true, 0.0004f, 0.003f, 0.0f))
     )
     val all: List<Cam> = base.sortedBy { c -> CATS.indexOfFirst { it.first == c.cat } }
     fun byId(id: String?): Cam = all.firstOrNull { it.id == id } ?: base[0]

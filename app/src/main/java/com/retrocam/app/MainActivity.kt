@@ -146,11 +146,35 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
 
     override fun onResume() {
         super.onResume()
+        visibleNow = true
         if (hasCameraPerm()) startCamera() else permBox.visibility = View.VISIBLE
+    }
+
+    private var visibleNow = false
+    private var openPending = false
+
+    /** Espera a que termine de guardarse la foto antes de salir de la cámara (si no, se cancela y sale error). */
+    private fun openWhenSaved(i: Intent) {
+        if (MediaSaver.inFlight <= 0) { startActivity(i); return }
+        if (openPending) return
+        openPending = true
+        Toast.makeText(this, T.t("Guardando…", "Saving…"), Toast.LENGTH_SHORT).show()
+        val t0 = System.currentTimeMillis()
+        val chk = object : Runnable {
+            override fun run() {
+                if (isDestroyed) return
+                if (MediaSaver.inFlight <= 0 || System.currentTimeMillis() - t0 > 8000) {
+                    openPending = false
+                    startActivity(i)
+                } else ui.postDelayed(this, 100)
+            }
+        }
+        ui.postDelayed(chk, 100)
     }
 
     override fun onPause() {
         super.onPause()
+        visibleNow = false
         zoomAnim?.cancel()
         if (engine.isRecording) stopVideo()
         engine.setTorch(false)
@@ -271,7 +295,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         val seg = buildModeSwitch()
         val shWrap = buildShutter(84)
         val gal = sideBtn(R.drawable.ic_gallery, "", 52) {
-            startActivity(Intent(this, GalleryActivity::class.java))
+            openWhenSaved(Intent(this, GalleryActivity::class.java))
         }
         val gInner = gal.getChildAt(0) as FrameLayout
         thumb = ImageView(this)
@@ -372,7 +396,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
 
         val edBox = tbChip()
         edBox.addView(icon(this, R.drawable.ic_sparkle, 15), lp(dp(15), dp(15)))
-        edBox.setOnClickListener { startActivity(Intent(this, EditorActivity::class.java)) }
+        edBox.setOnClickListener { openWhenSaved(Intent(this, EditorActivity::class.java)) }
         top.addView(edBox, lp(WRAP, WRAP, 0, 0, dp(6), 0))
 
         val setBox = tbChip()
@@ -920,7 +944,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         val l0 = Math.log(from.toDouble()); val l1 = Math.log(target.toDouble())
         val octaves = Math.abs(l1 - l0) / Math.log(2.0)
         val va = android.animation.ValueAnimator.ofFloat(0f, 1f)
-        va.duration = (600 + 1000 * octaves).toLong()
+        va.duration = (380 + 650 * octaves).toLong()
         va.interpolator = android.view.animation.AccelerateDecelerateInterpolator()
         va.addUpdateListener {
             val t = it.animatedValue as Float
@@ -974,6 +998,29 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         return v
     }
 
+    /** Sección plegable de los ajustes (toca el título para abrir o cerrar). */
+    private fun section(box: LinearLayout, title: String, open: Boolean): LinearLayout {
+        val hdr = hRow(this)
+        val tv = label(this, title, 12f, C_TEXT, true)
+        tv.letterSpacing = .1f
+        val arrow = label(this, if (open) "▾" else "▸", 16f, C_DIM)
+        hdr.addView(tv, lp(0, WRAP).also { it.weight = 1f })
+        hdr.addView(arrow)
+        hdr.background = glass(this, 16)
+        hdr.setPadding(dp(16), dp(15), dp(16), dp(15))
+        box.addView(hdr, lp(MATCH, WRAP, 0, dp(6), 0, dp(8)))
+        val body = LinearLayout(this)
+        body.orientation = LinearLayout.VERTICAL
+        body.visibility = if (open) View.VISIBLE else View.GONE
+        box.addView(body, lp(MATCH, WRAP))
+        hdr.setOnClickListener {
+            val o = body.visibility != View.VISIBLE
+            body.visibility = if (o) View.VISIBLE else View.GONE
+            arrow.text = if (o) "▾" else "▸"
+        }
+        return body
+    }
+
     private fun row(content: LinearLayout): LinearLayout {
         content.background = glass(this, 16)
         content.setPadding(dp(16), dp(14), dp(16), dp(14))
@@ -991,14 +1038,13 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         head.addView(label(this, T.t("Ajustes", "Settings"), 19f, C_TEXT, true), lp(0, WRAP).also { it.weight = 1f })
         box.addView(head)
 
-        box.addView(sectionTitle(T.t("IDIOMA", "LANGUAGE")))
+        /* lo esencial, siempre a la vista */
         val lang = hRow(this)
         lang.addView(label(this, T.t("Idioma de la app", "App language"), 14.5f), lp(0, WRAP).also { it.weight = 1f })
         lang.addView(chip(this, "ES", prefs.lang == "es") { changeLang("es") }, lp(WRAP, WRAP, 0, 0, dp(6), 0))
         lang.addView(chip(this, "EN", prefs.lang == "en") { changeLang("en") })
-        box.addView(row(lang))
+        box.addView(row(lang), lp(MATCH, WRAP, 0, dp(14), 0, dp(8)))
 
-        box.addView(sectionTitle(T.t("CÁMARA", "CAMERA")))
         val lv = hRow(this)
         lv.addView(label(this, T.t("Degradación", "Degradation"), 14.5f), lp(0, WRAP).also { it.weight = 1f })
         val names = listOf(T.t("SUAVE", "SOFT"), T.t("MEDIO", "MEDIUM"), T.t("FUERTE", "STRONG"))
@@ -1016,39 +1062,21 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
             }
         }
         box.addView(row(lv))
-
         box.addView(row(choiceRow(T.t("Temporizador", "Timer"), intArrayOf(0, 3, 5, 8, 10), { if (it == 0) "OFF" else "${it}s" }, prefs.timer) { prefs.timer = it }))
         box.addView(row(choiceRow(T.t("Multi fotos (ráfaga)", "Multi photo (burst)"), intArrayOf(0, 3, 5, 8, 10, 20), { if (it == 0) "OFF" else "$it" }, prefs.burst) { prefs.burst = it }))
 
-        val er = ErrorsPanel.build(this, prefs, engine.fx, engine.cam.sw) { }
-        box.addView(row(er))
+        /* el resto, plegado para no abrumar */
+        val sErr = section(box, T.t("ERRORES DE VIDEO ANTIGUO", "OLD VIDEO GLITCHES"), false)
+        sErr.addView(row(ErrorsPanel.build(this, prefs, engine.fx, engine.cam.sw) { }))
 
-        box.addView(sectionTitle(T.t("PANTALLA Y SONIDO", "SCREEN AND SOUND")))
-        box.addView(row(switchRow(T.t("Sonido del obturador", "Shutter sound"), prefs.sound) { prefs.sound = it; refreshTop() }))
-        box.addView(row(switchRow(T.t("Texto en pantalla (OSD)", "On-screen text (OSD)"), prefs.osd) { prefs.osd = it; applyCam(engine.cam, false) }))
-        box.addView(row(switchRow(T.t("Cuadrícula", "Grid"), prefs.grid) { prefs.grid = it; refreshTop() }))
-
-        box.addView(sectionTitle(T.t("FOTOS Y VIDEOS", "PHOTOS AND VIDEOS")))
-        box.addView(row(switchRow(T.t("Fecha de época en la marca (ej. 2004 en la Digicam)", "Period date on the stamp (e.g. 2004 on the Digicam)"), prefs.eraDate) { prefs.eraDate = it; applyCam(engine.cam, false) }))
-        box.addView(row(switchRow(T.t("Imprimir fecha y hora en fotos y videos", "Print date and time on photos and videos"), prefs.dateStamp) { prefs.dateStamp = it; applyCam(engine.cam, false) }))
-        box.addView(row(choiceRow(T.t("Qué imprimir", "What to print"), intArrayOf(0, 1, 2), { listOf(T.t("FECHA", "DATE"), T.t("FECHA Y HORA", "DATE + TIME"), T.t("HORA", "TIME"))[it] }, prefs.stampContent) { prefs.stampContent = it; applyCam(engine.cam, false) }))
-        box.addView(row(choiceRow(T.t("Estilo del sello", "Stamp style"), intArrayOf(0, 1, 2, 3, 4, 5), { listOf("AUTO", "DIGITAL", "VHS", "REC", "LCD", T.t("LIMPIO", "CLEAN"))[it] }, prefs.stampStyle) { prefs.stampStyle = it; applyCam(engine.cam, false) }))
-        box.addView(row(choiceRow(T.t("Formato de fecha (D día · M mes · A año · MES = DIC 21 2004)", "Date format (D day · M month · A year · MON = DEC 21 2004)"), intArrayOf(0, 1, 2, 3, 4), { listOf("D M A", "A M D", T.t("MES", "MON"), "D/M/A", "A.M.D")[it] }, prefs.stampFmt) { prefs.stampFmt = it; applyCam(engine.cam, false) }))
-        box.addView(row(choiceRow(T.t("Posición (↘ abajo der. · ↙ abajo izq. · ↗ arriba der. · ↖ arriba izq.)", "Position (↘ bottom R · ↙ bottom L · ↗ top R · ↖ top L)"), intArrayOf(0, 1, 2, 3), { listOf("↘", "↙", "↗", "↖")[it] }, prefs.stampPos) { prefs.stampPos = it; applyCam(engine.cam, false) }))
-        box.addView(row(choiceRow(T.t("Tamaño del sello", "Stamp size"), intArrayOf(0, 1, 2), { listOf(T.t("PEQUEÑO", "SMALL"), T.t("NORMAL", "NORMAL"), T.t("GRANDE", "LARGE"))[it] }, prefs.stampSize) { prefs.stampSize = it; applyCam(engine.cam, false) }))
-        box.addView(row(switchRow(T.t("Tamaño real de cada cámara (ej. Nokia 0.3 MP)", "Real size of each camera (e.g. Nokia 0.3 MP)"), prefs.realSize) { prefs.realSize = it; Pipeline.realSize = it }))
-        box.addView(row(switchRow(T.t("Más ruido", "Extra noise"), prefs.extraNoise) { prefs.extraNoise = it; engine.fx.extraNoise = it }))
-        box.addView(row(switchRow(T.t("Espejo en cámara frontal", "Mirror front camera"), prefs.mirror) { prefs.mirror = it }))
-
-        val fmt = hRow(this)
-        fmt.addView(label(this, T.t("Formato de foto", "Photo format"), 14.5f), lp(0, WRAP).also { it.weight = 1f })
-        val jpg = chip(this, "JPG", !prefs.png) { }
-        val png = chip(this, "PNG", prefs.png) { }
-        jpg.setOnClickListener { prefs.png = false; paintChip(jpg, true); paintChip(png, false) }
-        png.setOnClickListener { prefs.png = true; paintChip(jpg, false); paintChip(png, true) }
-        fmt.addView(jpg, lp(WRAP, WRAP, 0, 0, dp(6), 0))
-        fmt.addView(png)
-        box.addView(row(fmt))
+        val sDate = section(box, T.t("FECHA Y MARCA DE AGUA", "DATE AND WATERMARK"), false)
+        sDate.addView(row(switchRow(T.t("Imprimir fecha y hora en fotos y videos", "Print date and time on photos and videos"), prefs.dateStamp) { prefs.dateStamp = it; applyCam(engine.cam, false) }))
+        sDate.addView(row(choiceRow(T.t("Qué imprimir", "What to print"), intArrayOf(0, 1, 2), { listOf(T.t("FECHA", "DATE"), T.t("FECHA Y HORA", "DATE + TIME"), T.t("HORA", "TIME"))[it] }, prefs.stampContent) { prefs.stampContent = it; applyCam(engine.cam, false) }))
+        sDate.addView(row(choiceRow(T.t("Estilo del sello", "Stamp style"), intArrayOf(0, 1, 2, 3, 4, 5), { listOf("AUTO", T.t("ROLLO", "FILM"), "VHS", "REC", "LCD", T.t("LIMPIO", "CLEAN"))[it] }, prefs.stampStyle) { prefs.stampStyle = it; applyCam(engine.cam, false) }))
+        sDate.addView(row(choiceRow(T.t("Formato de fecha", "Date format"), intArrayOf(0, 1, 2, 3, 4), { listOf("D M A", "A M D", T.t("MES", "MON"), "D/M/A", "A.M.D")[it] }, prefs.stampFmt) { prefs.stampFmt = it; applyCam(engine.cam, false) }))
+        sDate.addView(row(choiceRow(T.t("Posición de la fecha", "Date position"), intArrayOf(0, 1, 2, 3), { listOf("↘", "↙", "↗", "↖")[it] }, prefs.stampPos) { prefs.stampPos = it; applyCam(engine.cam, false) }))
+        sDate.addView(row(choiceRow(T.t("Tamaño del sello", "Stamp size"), intArrayOf(0, 1, 2), { listOf(T.t("PEQUEÑO", "SMALL"), T.t("NORMAL", "NORMAL"), T.t("GRANDE", "LARGE"))[it] }, prefs.stampSize) { prefs.stampSize = it; applyCam(engine.cam, false) }))
+        sDate.addView(row(switchRow(T.t("Año de época de la cámara (ej. 2004)", "Camera-era year (e.g. 2004)"), prefs.eraDate) { prefs.eraDate = it; applyCam(engine.cam, false) }))
 
         val wm = LinearLayout(this)
         wm.orientation = LinearLayout.VERTICAL
@@ -1060,14 +1088,36 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         et.setHintTextColor(C_DIM)
         et.hint = T.t("vacío = sin marca", "empty = none")
         et.addTextChangedListener(object : android.text.TextWatcher {
-            override fun afterTextChanged(s: android.text.Editable?) { prefs.watermark = s?.toString() ?: "" }
+            override fun afterTextChanged(s: android.text.Editable?) { prefs.watermark = s?.toString() ?: ""; applyCam(engine.cam, false) }
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
         wm.addView(et, lp(MATCH, WRAP))
-        box.addView(row(wm))
+        sDate.addView(row(wm))
+        sDate.addView(row(choiceRow(T.t("Dónde va la marca", "Watermark position"), intArrayOf(0, 1), { listOf(T.t("ABAJO", "BOTTOM"), T.t("CENTRO", "CENTER"))[it] }, prefs.wmPos) { prefs.wmPos = it; applyCam(engine.cam, false) }))
+        sDate.addView(row(choiceRow(T.t("Diseño (en el centro)", "Design (centered)"), intArrayOf(0, 1, 2, 3), { listOf(T.t("CLÁSICO", "CLASSIC"), T.t("ELEGANTE", "ELEGANT"), T.t("NEÓN", "NEON"), "VHS")[it] }, prefs.wmStyle) { prefs.wmStyle = it; applyCam(engine.cam, false) }))
 
-        box.addView(label(this, "RetroCam 11.3 · KALION", 11f, C_DIM), lp(WRAP, WRAP, 0, dp(14), 0, 0))
+        val sScr = section(box, T.t("PANTALLA Y SONIDO", "SCREEN AND SOUND"), false)
+        sScr.addView(row(switchRow(T.t("Sonido del obturador", "Shutter sound"), prefs.sound) { prefs.sound = it; refreshTop() }))
+        sScr.addView(row(switchRow(T.t("Texto en pantalla (OSD)", "On-screen text (OSD)"), prefs.osd) { prefs.osd = it; applyCam(engine.cam, false) }))
+        sScr.addView(row(switchRow(T.t("Cuadrícula", "Grid"), prefs.grid) { prefs.grid = it; refreshTop() }))
+        sScr.addView(row(switchRow(T.t("Espejo en cámara frontal", "Mirror front camera"), prefs.mirror) { prefs.mirror = it }))
+
+        val sOut = section(box, T.t("FOTOS Y VIDEOS", "PHOTOS AND VIDEOS"), false)
+        sOut.addView(row(switchRow(T.t("Conservar el audio original del teléfono (sin el sonido de la cámara)", "Keep the phone's original audio (no camera sound)"), prefs.origAudio) { prefs.origAudio = it }))
+        sOut.addView(row(switchRow(T.t("Tamaño real de cada cámara (ej. Nokia 0.3 MP)", "Real size of each camera (e.g. Nokia 0.3 MP)"), prefs.realSize) { prefs.realSize = it; Pipeline.realSize = it }))
+        sOut.addView(row(switchRow(T.t("Más ruido", "Extra noise"), prefs.extraNoise) { prefs.extraNoise = it; engine.fx.extraNoise = it }))
+        val fmt = hRow(this)
+        fmt.addView(label(this, T.t("Formato de foto", "Photo format"), 14.5f), lp(0, WRAP).also { it.weight = 1f })
+        val jpg = chip(this, "JPG", !prefs.png) { }
+        val png = chip(this, "PNG", prefs.png) { }
+        jpg.setOnClickListener { prefs.png = false; paintChip(jpg, true); paintChip(png, false) }
+        png.setOnClickListener { prefs.png = true; paintChip(jpg, false); paintChip(png, true) }
+        fmt.addView(jpg, lp(WRAP, WRAP, 0, 0, dp(6), 0))
+        fmt.addView(png)
+        sOut.addView(row(fmt))
+
+        box.addView(label(this, "RetroCam v12 · ATLAS", 11f, C_DIM), lp(WRAP, WRAP, 0, dp(14), 0, 0))
         showSheet(this, box, .88f)
     }
 
@@ -1193,7 +1243,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
                 if (screenFlash) whiteFlash.visibility = View.GONE
                 if (res.uri != null) {
                     if (res.thumb != null) { lastThumb = res.thumb; thumb.setImageBitmap(res.thumb); thumb.visibility = View.VISIBLE }
-                } else {
+                } else if (visibleNow) {
                     Toast.makeText(this, T.t("No se pudo guardar la foto", "Could not save the photo"), Toast.LENGTH_LONG).show()
                 }
                 after?.invoke()

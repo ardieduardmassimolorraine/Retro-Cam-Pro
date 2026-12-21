@@ -340,6 +340,15 @@ class EditorActivity : AppCompatActivity() {
             }
             "adj" -> {
                 val col = scrollColumn()
+                col.addView(label(this, T.t("AUDIO DEL VIDEO", "VIDEO AUDIO"), 11f, C_DIM, true), lp(WRAP, WRAP, 0, 0, 0, dp(6)))
+                val ar = hRow(this)
+                ar.addView(chip(this, T.t("SONIDO DE LA CÁMARA", "CAMERA SOUND"), !prefs.origAudio, cam.sw) {
+                    prefs.origAudio = false; refreshAudioFx(); if (playing) startAudio(clockMs(), 0); buildPanel()
+                }, lp(WRAP, WRAP, 0, 0, dp(6), 0))
+                ar.addView(chip(this, T.t("AUDIO ORIGINAL DEL TELÉFONO", "PHONE'S ORIGINAL AUDIO"), prefs.origAudio, cam.sw) {
+                    prefs.origAudio = true; refreshAudioFx(); if (playing) startAudio(clockMs(), 0); buildPanel()
+                }, lp(WRAP, WRAP, 0, 0, dp(6), 0))
+                col.addView(hScroll(this, ar), lp(MATCH, WRAP, 0, 0, 0, dp(10)))
                 col.addView(AdjustPanel(this, prefs, fx, true) { render() }.root, lp(MATCH, WRAP))
             }
         }
@@ -718,10 +727,10 @@ class EditorActivity : AppCompatActivity() {
     /* ---- audio degradado en vivo: el PCM del video pasa por AudioFx de la cámara elegida, bloque a bloque ---- */
     private fun refreshAudioFx(): Boolean {
         if (pcm == null) return false
-        val key = if (origMode) "orig" else cam.id + "|" + fx.level + "|" + fx.audioErr()
+        val key = if (origMode || prefs.origAudio) "orig" else cam.id + "|" + fx.level + "|" + fx.audioErr()
         if (key == afxKey) return false
         afxKey = key
-        afx = if (origMode) null else AudioFx(cam, fx.level, 44100, fx.audioErr())
+        afx = if (origMode || prefs.origAudio) null else AudioFx(cam, fx.level, 44100, fx.audioErr())
         return true
     }
 

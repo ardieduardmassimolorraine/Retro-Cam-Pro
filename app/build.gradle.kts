@@ -11,8 +11,8 @@ android {
         applicationId = "com.retrocam.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 13
-        versionName = "11.3-nativa"
+        versionCode = 14
+        versionName = "12"
     }
 
     buildTypes {
