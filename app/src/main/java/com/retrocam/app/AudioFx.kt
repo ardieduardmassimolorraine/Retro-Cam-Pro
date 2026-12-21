@@ -45,6 +45,8 @@ object Voices {
         m["nokia"] = Voice(peakHz = 1900f, peakDb = 7f, peakQ = 1.3f, highDb = -6f, clip = .75f, agc = .95f, agcRelease = .25f, gate = .02f, level = 1.1f)
         m["flip06"] = Voice(peakHz = 2100f, peakDb = 6f, peakQ = 1.1f, highDb = -7f, lowDb = -4f, lowHz = 300f, clip = .6f, agc = 1f, agcRelease = .3f, gate = .015f, level = 1.05f)
         m["droid10"] = Voice(peakHz = 1500f, peakDb = 3f, peakQ = .9f, highDb = -3f, lowDb = -2f, lowHz = 200f, clip = .8f, agc = .9f, agcRelease = .35f, gate = .01f, level = 1.1f)
+        m["toycam"] = Voice(peakHz = 2000f, peakDb = 8f, peakQ = 1.4f, highDb = -8f, lowDb = -6f, lowHz = 400f, clip = .85f, agc = 1f, agcRelease = .25f, gate = .02f, level = 1.0f)
+        m["dream"] = Voice(lowDb = 2f, lowHz = 180f, highDb = -4f, highHz = 4000f, agc = .6f, agcRelease = 1.4f, verb = .65f, verbDecay = .92f, wind = .12f, level = .95f)
         m["phone05"] = Voice(peakHz = 2300f, peakDb = 8f, peakQ = 1.2f, highDb = -5f, clip = .6f, agc = 1f, agcRelease = .3f, gate = .015f, level = 1.1f)
         m["mini"] = Voice(peakHz = 2600f, peakDb = 9f, peakQ = 1.5f, clip = 1f, agc = 1f, agcRelease = .2f, level = 1.15f)
         m["fisheye"] = Voice(lowDb = 5f, lowHz = 320f, peakHz = 1400f, peakDb = 5f, highDb = -7f, clip = .4f, agc = .9f, agcRelease = .35f, verb = .08f, verbDecay = .2f)

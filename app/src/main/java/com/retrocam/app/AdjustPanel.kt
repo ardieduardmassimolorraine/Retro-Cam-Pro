@@ -19,13 +19,14 @@ class AdjustPanel(
     private val ctx: Context,
     private val prefs: Prefs,
     private val fx: Fx,
+    private val compact: Boolean = false,
     private val onChange: () -> Unit
 ) {
     val root = LinearLayout(ctx)
 
     init {
         root.orientation = LinearLayout.VERTICAL
-        root.setPadding(ctx.dp(14), ctx.dp(10), ctx.dp(14), ctx.dp(14))
+        if (compact) root.setPadding(0, 0, 0, ctx.dp(8)) else root.setPadding(ctx.dp(14), ctx.dp(10), ctx.dp(14), ctx.dp(14))
         build()
     }
 
@@ -45,7 +46,7 @@ class AdjustPanel(
 
     private fun build() {
         root.removeAllViews()
-        root.addView(label(ctx, T.t("AJUSTES RÁPIDOS", "QUICK ADJUST"), 12f, C_TEXT, true))
+        if (!compact) root.addView(label(ctx, T.t("AJUSTES RÁPIDOS", "QUICK ADJUST"), 12f, C_TEXT, true))
 
         val rowP = hRow(ctx)
         for (p in BuiltinPresets.all) {
@@ -73,16 +74,16 @@ class AdjustPanel(
         root.addView(hScroll(ctx, rowM), lp(MATCH, WRAP, 0, 0, 0, ctx.dp(6)))
         if (mine.isNotEmpty()) root.addView(label(ctx, T.t("Mantén pulsado un ajuste propio para borrarlo", "Long-press your own preset to delete it"), 10f, C_DIM))
 
-        /* nivel de degradación */
-        root.addView(label(ctx, T.t("DEGRADACIÓN", "DEGRADATION"), 11f, C_DIM, true), lp(WRAP, WRAP, 0, ctx.dp(8), 0, ctx.dp(4)))
-        val lv = hRow(ctx)
-        val names = listOf(T.t("SUAVE", "SOFT"), T.t("MEDIO", "MEDIUM"), T.t("FUERTE", "STRONG"))
-        for (i in 1..3) {
-            lv.addView(chip(ctx, names[i - 1], fx.level == i) { fx.level = i; persist(); build() }, lp(0, WRAP, 0, 0, ctx.dp(6), 0).also { it.weight = 1f })
+        if (!compact) {
+            root.addView(label(ctx, T.t("DEGRADACIÓN", "DEGRADATION"), 11f, C_DIM, true), lp(WRAP, WRAP, 0, ctx.dp(8), 0, ctx.dp(4)))
+            val lv = hRow(ctx)
+            val names = listOf(T.t("SUAVE", "SOFT"), T.t("MEDIO", "MEDIUM"), T.t("FUERTE", "STRONG"))
+            for (i in 1..3) {
+                lv.addView(chip(ctx, names[i - 1], fx.level == i) { fx.level = i; persist(); build() }, lp(0, WRAP, 0, 0, ctx.dp(6), 0).also { it.weight = 1f })
+            }
+            root.addView(lv, lp(MATCH, WRAP))
+            root.addView(ErrorsPanel.build(ctx, prefs, fx, C_ACC) { onChange() }, lp(MATCH, WRAP, 0, ctx.dp(12), 0, ctx.dp(4)))
         }
-        root.addView(lv, lp(MATCH, WRAP))
-
-        root.addView(ErrorsPanel.build(ctx, prefs, fx, C_ACC) { onChange() }, lp(MATCH, WRAP, 0, ctx.dp(12), 0, ctx.dp(4)))
 
         val a = fx.adj
         root.addView(slider(ctx, "EV", -2f, 2f, .25f, fx.ev, { String.format("%+.2f", it) }) { fx.ev = it; persist() })

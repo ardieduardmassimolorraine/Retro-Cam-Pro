@@ -78,7 +78,11 @@ class EditorActivity : AppCompatActivity() {
     private var outPx = IntArray(0)
     private val ring = arrayOfNulls<Bitmap>(3)
     private var ri = 0
-    private var rawPcm: ShortArray? = null
+    private var pcm: PcmSink? = null
+    @Volatile private var audioStarted = false
+    private val audioLock = Any()
+    private var origMode = false
+    private var catScrollX = 0
     @Volatile private var afx: AudioFx? = null
     private var afxKey = ""
     private var audioTrack: AudioTrack? = null
@@ -183,7 +187,7 @@ class EditorActivity : AppCompatActivity() {
         bottom.addView(tabRow, lp(MATCH, WRAP, 0, 0, 0, dp(10)))
         panel = LinearLayout(this)
         panel.orientation = LinearLayout.VERTICAL
-        bottom.addView(panel, lp(MATCH, dp(150)))
+        bottom.addView(panel, lp(MATCH, dp(176)))
         col.addView(bottom, lp(MATCH, WRAP))
         setContentView(col)
         buildTabs()
@@ -215,10 +219,19 @@ class EditorActivity : AppCompatActivity() {
         tabRow.addView(chip(this, T.t("CÁMARAS", "CAMERAS"), tab == "cams", acc) { tab = "cams"; buildTabs(); buildPanel() }, lp(WRAP, WRAP, 0, 0, dp(6), 0))
         tabRow.addView(chip(this, T.t("DEGRADACIÓN", "DEGRADATION"), tab == "lvl", acc) { tab = "lvl"; buildTabs(); buildPanel() }, lp(WRAP, WRAP, 0, 0, dp(6), 0))
         if (isVideo) tabRow.addView(chip(this, T.t("VELOCIDAD", "SPEED"), tab == "spd", acc) { tab = "spd"; buildTabs(); buildPanel() }, lp(WRAP, WRAP, 0, 0, dp(6), 0))
-        tabRow.addView(chip(this, T.t("AJUSTES", "ADJUST"), false) {
-            showSheet(this, AdjustPanel(this, prefs, fx) { render() }.root)
-        })
+        tabRow.addView(chip(this, T.t("AJUSTES", "ADJUST"), tab == "adj", acc) { tab = "adj"; buildTabs(); buildPanel() })
         saveBtn.background = roundBg(acc, 100, this, acc, 1)
+    }
+
+    /** Columna con deslizamiento vertical dentro del panel inferior. */
+    private fun scrollColumn(): LinearLayout {
+        val sv = android.widget.ScrollView(this)
+        sv.isVerticalScrollBarEnabled = false
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        sv.addView(col, android.view.ViewGroup.LayoutParams(MATCH, WRAP))
+        panel.addView(sv, lp(MATCH, MATCH))
+        return col
     }
 
     private fun buildPanel() {
@@ -229,13 +242,39 @@ class EditorActivity : AppCompatActivity() {
                 for ((k, v) in CATS) {
                     cr.addView(chip(this, T.t(v.first, v.second), edCat == k, cam.sw) { edCat = k; buildPanel() }, lp(WRAP, WRAP, 0, 0, dp(6), 0))
                 }
-                panel.addView(hScroll(this, cr), lp(MATCH, WRAP, 0, 0, 0, dp(8)))
+                val cs = hScroll(this, cr)
+                cs.setOnScrollChangeListener { _, x, _, _, _ -> catScrollX = x }
+                panel.addView(cs, lp(MATCH, WRAP, 0, 0, 0, dp(8)))
+                cs.post { cs.scrollTo(catScrollX, 0) }
                 camRow = hRow(this)
+                /* ORIGINAL: el video / la foto sin cámara, para comparar */
+                run {
+                    val box = LinearLayout(this)
+                    box.orientation = LinearLayout.VERTICAL
+                    box.gravity = Gravity.CENTER_HORIZONTAL
+                    val art = TextView(this)
+                    art.text = "◐"
+                    art.textSize = 24f
+                    art.setTextColor(C_TEXT)
+                    art.gravity = Gravity.CENTER
+                    art.background = roundBg(0x14FFFFFF, 12, this, if (origMode) C_TEXT else C_LINE, if (origMode) 2 else 1)
+                    box.addView(art, lp(dp(74), dp(58)))
+                    val n = label(this, T.t("ORIGINAL", "ORIGINAL"), 9.5f, if (origMode) C_TEXT else C_DIM, origMode)
+                    n.gravity = Gravity.CENTER
+                    box.addView(n, lp(dp(74), WRAP, 0, dp(4), 0, 0))
+                    box.tag = "orig"
+                    box.setOnClickListener {
+                        origMode = true
+                        refreshCamSel()
+                        render()
+                    }
+                    camRow.addView(box, lp(WRAP, WRAP, 0, 0, dp(9), 0))
+                }
                 for (c in Cams.all.filter { edCat == "all" || it.cat == edCat }) {
                     val box = LinearLayout(this)
                     box.orientation = LinearLayout.VERTICAL
                     box.gravity = Gravity.CENTER_HORIZONTAL
-                    val sel = c.id == cam.id
+                    val sel = !origMode && c.id == cam.id
                     val art = CamArtView(this, c, 12)
                     art.selectedArt = sel
                     box.addView(art, lp(dp(74), dp(58)))
@@ -247,6 +286,7 @@ class EditorActivity : AppCompatActivity() {
                     box.tag = c.id
                     box.setOnClickListener {
                         cam = c
+                        origMode = false
                         prefs.camId = c.id
                         pipe.aeM = 1f; vpipe.aeM = 1f
                         refreshCamSel()
@@ -262,7 +302,8 @@ class EditorActivity : AppCompatActivity() {
                 }
             }
             "lvl" -> {
-                panel.addView(label(this, T.t("Cuánto se degrada la imagen y el audio de esta cámara", "How much this camera degrades image and audio"), 12f, C_DIM), lp(WRAP, WRAP, 0, 0, 0, dp(10)))
+                val col = scrollColumn()
+                col.addView(label(this, T.t("Cuánto se degrada la imagen y el audio de esta cámara", "How much this camera degrades image and audio"), 12f, C_DIM), lp(WRAP, WRAP, 0, 0, 0, dp(10)))
                 val lv = hRow(this)
                 val names = listOf(T.t("SUAVE", "SOFT"), T.t("MEDIO", "MEDIUM"), T.t("FUERTE", "STRONG"))
                 for (i in 1..3) {
@@ -270,21 +311,29 @@ class EditorActivity : AppCompatActivity() {
                         fx.level = i; prefs.level = i; buildPanel(); render()
                     }, lp(0, WRAP, 0, 0, dp(6), 0).also { it.weight = 1f })
                 }
-                panel.addView(lv, lp(MATCH, WRAP))
-                val ep = ErrorsPanel.build(this, prefs, fx, cam.sw) { render() }
-                val sv = android.widget.ScrollView(this)
-                sv.addView(ep)
-                panel.addView(sv, lp(MATCH, 0, 0, dp(6), 0, 0).also { it.weight = 1f })
+                col.addView(lv, lp(MATCH, WRAP))
+                col.addView(ErrorsPanel.build(this, prefs, fx, cam.sw) { render() }, lp(MATCH, WRAP, 0, dp(14), 0, dp(8)))
             }
             "spd" -> {
-                panel.addView(label(this, T.t("Velocidad del video (el audio cambia de tono, como una cinta)", "Video speed (audio changes pitch, like a tape)"), 12f, C_DIM), lp(WRAP, WRAP, 0, 0, 0, dp(10)))
+                val col = scrollColumn()
+                col.addView(label(this, T.t("Velocidad del video (el audio cambia de tono, como una cinta)", "Video speed (audio changes pitch, like a tape)"), 12f, C_DIM), lp(WRAP, WRAP, 0, 0, 0, dp(10)))
                 val sp = hRow(this)
-                val vals = floatArrayOf(.5f, 1f, 1.5f, 2f)
-                val names = listOf("½×", "1×", "1.5×", "2×")
+                val vals = floatArrayOf(.5f, .75f, 1f, 1.5f, 2f)
+                val names = listOf("½×", "¾×", "1×", "1.5×", "2×")
                 for (i in vals.indices) {
-                    sp.addView(chip(this, names[i], speed == vals[i], cam.sw) { speed = vals[i]; buildPanel() }, lp(0, WRAP, 0, 0, dp(6), 0).also { it.weight = 1f })
+                    sp.addView(chip(this, names[i], speed == vals[i], cam.sw) {
+                        val was = playing
+                        if (was) stopPlay()
+                        speed = vals[i]
+                        buildPanel()
+                        if (was) togglePlay()
+                    }, lp(0, WRAP, 0, 0, dp(6), 0).also { it.weight = 1f })
                 }
-                panel.addView(sp, lp(MATCH, WRAP))
+                col.addView(sp, lp(MATCH, WRAP))
+            }
+            "adj" -> {
+                val col = scrollColumn()
+                col.addView(AdjustPanel(this, prefs, fx, true) { render() }.root, lp(MATCH, WRAP))
             }
         }
     }
@@ -294,8 +343,10 @@ class EditorActivity : AppCompatActivity() {
         if (!::camRow.isInitialized) return
         for (i in 0 until camRow.childCount) {
             val b = camRow.getChildAt(i) as? LinearLayout ?: continue
-            val sel = b.tag == cam.id
+            val isOrig = b.tag == "orig"
+            val sel = if (isOrig) origMode else (!origMode && b.tag == cam.id)
             (b.getChildAt(0) as? CamArtView)?.let { it.selectedArt = sel; it.invalidate() }
+            if (isOrig) b.getChildAt(0).background = roundBg(0x14FFFFFF, 12, this, if (sel) C_TEXT else C_LINE, if (sel) 2 else 1)
             (b.getChildAt(1) as? TextView)?.let {
                 it.setTextColor(if (sel) C_TEXT else C_DIM)
                 it.setTypeface(android.graphics.Typeface.DEFAULT, if (sel) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
@@ -334,7 +385,7 @@ class EditorActivity : AppCompatActivity() {
                 pipe.aeM = 1f; vpipe.aeM = 1f
                 ui.post {
                     videoUri = uri
-                    rawPcm = null; afx = null; afxKey = ""
+                    pcm = null; afx = null; afxKey = ""
                     preview.setImageDrawable(null)
                     status.visibility = View.GONE
                     playBar.visibility = View.VISIBLE
@@ -343,18 +394,13 @@ class EditorActivity : AppCompatActivity() {
                     buildTabs(); buildPanel()
                     openPlayer(uri)
                 }
-                /* audio del video, decodificado una vez; se degrada en vivo con la cámara elegida */
+                /* audio del video: se decodifica por trozos y se puede reproducir mientras sigue cargando */
+                val sink = PcmSink(Math.max(1L, d / 1000L + 2L).toInt().coerceAtMost(900) * 44100)
+                ui.post { if (videoUri == uri) pcm = sink }
                 audioExec.execute {
                     try {
-                        val pcm = VideoExporter(this, uri, cam, fx, prefs, 1f).decodeAudio()
-                        ui.post {
-                            if (videoUri == uri) {
-                                rawPcm = pcm
-                                refreshAudioFx()
-                                if (playing) startAudio(posMs, 0)
-                            }
-                        }
-                    } catch (e: Throwable) { }
+                        VideoExporter(this, uri, cam, fx, prefs, 1f).decodeAudioInto(sink, 1.0) { videoUri != uri }
+                    } catch (e: Throwable) { sink.done = true }
                 }
             } catch (e: Throwable) {
                 ui.post { status.text = T.t("No se pudo abrir ese video", "Could not open that video") }
@@ -472,6 +518,17 @@ class EditorActivity : AppCompatActivity() {
         if (w <= 0) return
         val c = cam
         val r = frameRot
+        if (origMode) {
+            var ob = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            ob.setPixels(lastFrame, 0, w, 0, 0, w, h)
+            if (r != 0) {
+                val m = Matrix(); m.postRotate(r.toFloat())
+                ob = Bitmap.createBitmap(ob, 0, 0, w, h, m, true)
+            }
+            val fin = ob
+            ui.post { preview.setImageBitmap(fin) }
+            return
+        }
         val land = if (r == 90 || r == 270) h >= w else w >= h
         val dd = Pipeline.dims(c, land, fx.level)
         if (outPx.size != dd[0] * dd[1]) outPx = IntArray(dd[0] * dd[1])
@@ -487,11 +544,11 @@ class EditorActivity : AppCompatActivity() {
 
     private fun clockMs(): Long {
         val at = audioTrack
-        if (audioRun && at != null) {
+        if (audioStarted && audioRun && at != null) {
             val hd = try { at.playbackHeadPosition } catch (e: Exception) { 0 }
             if (hd > 0) return audioBaseMs + hd * 1000L / 44100L
         }
-        return wallBase + (SystemClock.elapsedRealtime() - wallT0)
+        return wallBase + ((SystemClock.elapsedRealtime() - wallT0) * speed).toLong()
     }
 
     private var lastUiMs = 0L
@@ -504,11 +561,11 @@ class EditorActivity : AppCompatActivity() {
             try {
                 val d = seqDec
                 if (d != null && !useRetr) {
-                    if (!d.next((t - 70) * 1000)) { endOfVideo(); return }
+                    if (!d.next((t - 70) * 1000)) { loopVideo(); return }
                     takeFrame(d)
                     pts = d.pts / 1000
                 } else {
-                    if (t >= durMs) { endOfVideo(); return }
+                    if (t >= durMs) { loopVideo(); return }
                     if (!fetchRetr(t)) { ph?.postDelayed(this, 30); return }
                 }
             } catch (e: Throwable) {
@@ -538,14 +595,16 @@ class EditorActivity : AppCompatActivity() {
         }
     }
 
-    private fun endOfVideo() {
-        playing = false
-        ui.post {
-            stopAudio()
-            playBtn.text = "▶"
-            posMs = 0; seek.progress = 0; updateTime()
-            ph?.post { showAtP(0) }
-        }
+    /** Al terminar el video vuelve a empezar solo (bucle), sin parar. */
+    private fun loopVideo() {
+        if (!playing) return
+        audioStarted = false
+        wallBase = 0
+        wallT0 = SystemClock.elapsedRealtime()
+        posMs = 0
+        try { seqDec?.seekTo(0) } catch (e: Throwable) { toRetriever() }
+        ui.post { if (playing) startAudio(0, 0) }
+        ph?.post(stepR)
     }
 
     /* ---------------------------------------------------------------- */
@@ -636,59 +695,101 @@ class EditorActivity : AppCompatActivity() {
 
     /* ---- audio degradado en vivo: el PCM del video pasa por AudioFx de la cámara elegida, bloque a bloque ---- */
     private fun refreshAudioFx(): Boolean {
-        if (rawPcm == null) return false
-        val key = cam.id + "|" + fx.level + "|" + fx.audioErr()
+        if (pcm == null) return false
+        val key = if (origMode) "orig" else cam.id + "|" + fx.level + "|" + fx.audioErr()
         if (key == afxKey) return false
         afxKey = key
-        afx = AudioFx(cam, fx.level, 44100, fx.audioErr())
+        afx = if (origMode) null else AudioFx(cam, fx.level, 44100, fx.audioErr())
         return true
     }
 
     /** Reproduce el audio desde [fromMs]. limitMs > 0 = solo un fragmento corto (al cambiar de cámara en pausa). */
     private fun startAudio(fromMs: Long, limitMs: Int) {
         stopAudio()
-        val pcm = rawPcm ?: return
+        val p = pcm ?: return
         refreshAudioFx()
-        try {
-            val min = AudioTrack.getMinBufferSize(44100, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
-            val at = AudioTrack.Builder()
-                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-                .setAudioFormat(AudioFormat.Builder().setSampleRate(44100).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-                .setBufferSizeInBytes(Math.max(min, 24576))
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
-            audioTrack = at
-            var off = (fromMs * 44100L / 1000L).toInt().coerceIn(0, pcm.size)
-            val end = if (limitMs > 0) Math.min(pcm.size, off + limitMs * 44100 / 1000) else pcm.size
-            audioBaseMs = fromMs
-            audioRun = true
-            at.play()
-            audioThread = Thread {
-                try {
-                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO)
-                    val blk = ShortArray(2048)
-                    while (audioRun && off < end) {
-                        val n = Math.min(blk.size, end - off)
-                        System.arraycopy(pcm, off, blk, 0, n)
-                        afx?.process(blk, n)
-                        val w = at.write(blk, 0, n)
-                        if (w < 0) break
-                        off += n
+        val rate = (44100 * (if (limitMs > 0) 1f else speed)).toInt()
+        audioBaseMs = fromMs
+        audioStarted = false
+        audioRun = true
+        val th = Thread {
+            try {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO)
+                var off = (fromMs * 44100L / 1000L).toInt().coerceAtLeast(0)
+                var waited = false
+                while (audioRun && !p.done && p.size < off + 22050) { waited = true; Thread.sleep(15) }
+                if (!audioRun) return@Thread
+                if (p.size <= off) return@Thread
+                if (waited && playing && limitMs == 0) {
+                    val nowMs = clockMs()
+                    off = (nowMs * 44100L / 1000L).toInt().coerceAtLeast(0)
+                    audioBaseMs = nowMs
+                }
+                val min = AudioTrack.getMinBufferSize(44100, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                    .setAudioFormat(AudioFormat.Builder().setSampleRate(44100).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setBufferSizeInBytes(Math.max(min * 2, 32768))
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+                if (rate != 44100) try { track.playbackRate = rate } catch (e: Exception) { }
+                synchronized(audioLock) {
+                    if (!audioRun) { track.release(); return@Thread }
+                    audioTrack = track
+                }
+                val startOff = off
+                val end = if (limitMs > 0) off + limitMs * 44100 / 1000 else Int.MAX_VALUE
+                track.play()
+                audioStarted = true
+                val blk = ShortArray(2048)
+                while (audioRun && off < end) {
+                    val size = p.size
+                    val data = p.data
+                    if (off >= size) { if (p.done) break; Thread.sleep(10); continue }
+                    val n = Math.min(blk.size, Math.min(size, end) - off)
+                    if (n <= 0) break
+                    System.arraycopy(data, off, blk, 0, n)
+                    afx?.process(blk, n)
+                    val w = track.write(blk, 0, n)
+                    if (w < 0) break
+                    off += n
+                }
+                if (audioRun && limitMs > 0) { try { track.stop() } catch (e: Exception) { } }
+                if (audioRun && limitMs == 0) {
+                    /* el audio terminó: espera a que suene lo que falta y pasa al reloj normal */
+                    val written = off - startOff
+                    var guard = 0
+                    while (audioRun && guard++ < 150) {
+                        val hd = try { track.playbackHeadPosition } catch (e: Exception) { written }
+                        if (hd >= written) break
+                        Thread.sleep(10)
                     }
-                    if (audioRun && limitMs > 0) { try { at.stop() } catch (e: Exception) { } }
-                } catch (e: Exception) { }
-            }.also { it.start() }
-        } catch (e: Throwable) { audioTrack = null; audioRun = false }
+                    if (audioRun) {
+                        wallBase = audioBaseMs + written * 1000L / 44100L
+                        wallT0 = SystemClock.elapsedRealtime()
+                        audioStarted = false
+                    }
+                }
+            } catch (e: Throwable) {
+                audioStarted = false
+            }
+        }
+        audioThread = th
+        th.start()
     }
 
     private fun stopAudio() {
-        audioRun = false
-        val at = audioTrack
-        audioTrack = null
+        val at: AudioTrack? = synchronized(audioLock) {
+            audioRun = false
+            audioStarted = false
+            val t = audioTrack
+            audioTrack = null
+            t
+        }
         if (at != null) {
             try { at.pause(); at.flush() } catch (e: Exception) { }
         }
-        try { audioThread?.join(300) } catch (e: Exception) { }
+        try { audioThread?.join(400) } catch (e: Exception) { }
         audioThread = null
         if (at != null) try { at.release() } catch (e: Exception) { }
     }
@@ -701,10 +802,11 @@ class EditorActivity : AppCompatActivity() {
                 ph?.removeCallbacks(rerenderR)
                 ph?.post(rerenderR)
                 /* en pausa: un fragmento corto del audio con la cámara nueva, para oír la diferencia al instante */
-                if (changed && rawPcm != null) startAudio(posMs, 1400)
+                if (changed && (pcm?.size ?: 0) > 0) startAudio(posMs, 1400)
             }
             return
         }
+        if (origMode) { src?.let { b -> ui.post { preview.setImageBitmap(b) } }; return }
         if (srcPx == null) return
         if (busy) { pending = true; return }
         busy = true
@@ -735,6 +837,7 @@ class EditorActivity : AppCompatActivity() {
 
     /* ------------------------------------------------------------ */
     private fun save() {
+        if (origMode) { Toast.makeText(this, T.t("ORIGINAL es solo para comparar: elige una cámara para exportar", "ORIGINAL is for comparing only: pick a camera to export"), Toast.LENGTH_LONG).show(); return }
         if (isVideo) { exportVideo(); return }
         val b = src
         if (b == null) { Toast.makeText(this, T.t("Primero importa una foto o un video", "Import a photo or a video first"), Toast.LENGTH_SHORT).show(); return }
@@ -764,6 +867,7 @@ class EditorActivity : AppCompatActivity() {
     private fun exportVideo() {
         val uri = videoUri ?: return
         stopPlay()
+        closePlayer()
         val c = cam
         val dlg = Dialog(this)
         dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
@@ -796,6 +900,7 @@ class EditorActivity : AppCompatActivity() {
             ui.post {
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 try { dlg.dismiss() } catch (e: Exception) { }
+                if (videoUri == uri) openPlayer(uri)
                 if (r.uri != null) {
                     Toast.makeText(this, T.t("Video guardado en RetroCam", "Video saved to RetroCam"), Toast.LENGTH_LONG).show()
                 } else if (r.error == "cancel") {

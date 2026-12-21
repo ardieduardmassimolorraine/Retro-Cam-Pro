@@ -45,6 +45,7 @@ class VideoExporter(
     private class Sample(val data: ByteArray, val pts: Long, val flags: Int)
 
     private val sampleRate = 44100
+    private var audAbort: java.util.concurrent.atomic.AtomicBoolean? = null
 
     fun run(progress: (Float) -> Unit, cancelled: () -> Boolean): Result {
         val mmr = MediaMetadataRetriever()
@@ -69,21 +70,25 @@ class VideoExporter(
             val H = Math.max(16, (vs[1] + 8) / 16 * 16)
             val nFrames = Math.max(1, Math.floor(durMs / 1000.0 / speed * fps).toInt())
 
-            /* ---- audio primero (queda en memoria, es pequeño) ---- */
+            /* ---- audio en paralelo (decodificar + degradar + AAC) mientras se procesa el video ---- */
             progress(0f)
             val audioSamples = ArrayList<Sample>()
             var audioFormat: MediaFormat? = null
-            try {
-                val pcm = decodeAudio()
-                if (pcm != null && pcm.isNotEmpty()) {
-                    val res = encodeAudio(pcm, audioSamples)
-                    audioFormat = res
+            val audioDone = java.util.concurrent.atomic.AtomicBoolean(false)
+            val abortAudio = java.util.concurrent.atomic.AtomicBoolean(false)
+            val audioThread = Thread {
+                try {
+                    val pcm = decodeAudio { cancelled() || abortAudio.get() }
+                    if (pcm != null && pcm.isNotEmpty() && !abortAudio.get()) audioFormat = encodeAudio(pcm, audioSamples)
+                } catch (e: Throwable) {
+                    audioSamples.clear()
+                    audioFormat = null
                 }
-            } catch (e: Throwable) {
-                audioSamples.clear()
-                audioFormat = null
+                audioDone.set(true)
             }
-            if (cancelled()) return Result(null, "cancel")
+            audioThread.priority = Thread.NORM_PRIORITY
+            audioThread.start()
+            audAbort = abortAudio
 
             /* ---- codificador de video ---- */
             val vo2 = MediaSaver.createVideo(ctx, cam.id) ?: return Result(null, "archivo")
@@ -100,12 +105,37 @@ class VideoExporter(
             val mux: MediaMuxer = if (vo2.pfd != null) MediaMuxer(vo2.pfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
                     else MediaMuxer(vo2.file!!.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             muxer = mux
-            val aFmt: MediaFormat? = audioFormat
 
             var vTrack = -1
             var started = false
             var written = 0
+            var vFmt: MediaFormat? = null
+            val pendingV = ArrayList<Sample>()
+            var pendingBytes = 0
             val info = MediaCodec.BufferInfo()
+
+            fun startMux() {
+                if (started) return
+                val f = vFmt ?: return
+                vTrack = mux.addTrack(f)
+                var aTrack = -1
+                val af = audioFormat
+                if (af != null) aTrack = mux.addTrack(af)
+                mux.start()
+                started = true
+                val bi = MediaCodec.BufferInfo()
+                if (aTrack >= 0) for (smp in audioSamples) {
+                    bi.set(0, smp.data.size, smp.pts, smp.flags)
+                    mux.writeSampleData(aTrack, ByteBuffer.wrap(smp.data), bi)
+                }
+                for (smp in pendingV) {
+                    bi.set(0, smp.data.size, smp.pts, smp.flags)
+                    mux.writeSampleData(vTrack, ByteBuffer.wrap(smp.data), bi)
+                    written++
+                }
+                pendingV.clear()
+                pendingBytes = 0
+            }
 
             fun drain(eosWait: Boolean): Boolean {
                 var done = false
@@ -114,27 +144,26 @@ class VideoExporter(
                     val idx = ve.dequeueOutputBuffer(info, if (eosWait) 10_000 else 0)
                     if (idx == MediaCodec.INFO_TRY_AGAIN_LATER) { if (eosWait && spins++ < 500) continue else break }
                     if (idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                        vTrack = mux.addTrack(ve.outputFormat)
-                        var aTrack = -1
-                        if (aFmt != null) aTrack = mux.addTrack(aFmt)
-                        mux.start()
-                        started = true
-                        if (aTrack >= 0) {
-                            val bi = MediaCodec.BufferInfo()
-                            for (s in audioSamples) {
-                                bi.set(0, s.data.size, s.pts, s.flags)
-                                mux.writeSampleData(aTrack, ByteBuffer.wrap(s.data), bi)
-                            }
-                        }
+                        vFmt = ve.outputFormat
+                        if (audioDone.get()) startMux()
                         continue
                     }
                     if (idx < 0) continue
                     val ob = ve.getOutputBuffer(idx)
-                    if (ob != null && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && started) {
+                    if (ob != null && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                        if (!started && vFmt != null && audioDone.get()) startMux()
                         ob.position(info.offset)
                         ob.limit(info.offset + info.size)
-                        mux.writeSampleData(vTrack, ob, info)
-                        written++
+                        if (started) {
+                            mux.writeSampleData(vTrack, ob, info)
+                            written++
+                        } else {
+                            val bytes = ByteArray(info.size)
+                            ob.get(bytes)
+                            pendingV.add(Sample(bytes, info.presentationTimeUs, info.flags))
+                            pendingBytes += bytes.size
+                            if (pendingBytes > 48_000_000) { audioThread.join(); startMux() }
+                        }
                     }
                     val eos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
                     ve.releaseOutputBuffer(idx, false)
@@ -245,13 +274,16 @@ class VideoExporter(
                     if (!emit(i, src, sw, sh, 0)) return Result(null, "codec")
                 }
             }
-            /* fin */
+            /* fin: espera al audio, abre el contenedor y vacía lo pendiente */
+            audioThread.join()
+            startMux()
             var idx = -1
             var t2 = 0
             while (idx < 0 && t2 < 400) { idx = ve.dequeueInputBuffer(10_000); if (idx < 0) { drain(false); t2++ } }
             if (idx >= 0) ve.queueInputBuffer(idx, 0, 0, nFrames * frameUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             var guard = 0
             while (!drain(true) && guard < 600) guard++
+            startMux()
             ok = started && written > 0
             try { if (started) mux.stop() } catch (e: Exception) { ok = false }
             progress(1f)
@@ -259,6 +291,7 @@ class VideoExporter(
         } catch (e: Throwable) {
             return Result(null, e.message ?: e.javaClass.simpleName)
         } finally {
+            audAbort?.set(true)
             try { venc?.stop() } catch (e: Exception) { }
             try { venc?.release() } catch (e: Exception) { }
             try { muxer?.release() } catch (e: Exception) { }
@@ -297,8 +330,18 @@ class VideoExporter(
         }
     }
 
-    /** Decodifica la pista de audio a PCM mono 16 bits y la remuestrea a 44100 Hz (aplica la velocidad). */
-    fun decodeAudio(): ShortArray? {
+    /** Decodifica la pista de audio a PCM mono 16 bits a 44100 Hz (aplica la velocidad). null = sin audio. */
+    fun decodeAudio(stop: () -> Boolean = { false }): ShortArray? {
+        val sink = PcmSink(sampleRate * 8)
+        decodeAudioInto(sink, speed.toDouble(), stop)
+        return if (sink.size > 0) sink.data.copyOf(sink.size) else null
+    }
+
+    /**
+     * Decodifica el audio por trozos y lo va dejando en [sink] (el editor puede reproducir mientras sigue cargando).
+     * Usa los dos lados del códec sin esperas (mucho más rápido que un cuadro por vuelta).
+     */
+    fun decodeAudioInto(sink: PcmSink, spd: Double, stop: () -> Boolean) {
         val ex = MediaExtractor()
         var dec: MediaCodec? = null
         try {
@@ -309,71 +352,96 @@ class VideoExporter(
                 val f = ex.getTrackFormat(i)
                 if ((f.getString(MediaFormat.KEY_MIME) ?: "").startsWith("audio/")) { tr = i; fmt = f; break }
             }
-            if (tr < 0 || fmt == null) return null
+            if (tr < 0 || fmt == null) return
             ex.selectTrack(tr)
-            dec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
-            dec.configure(fmt, null, null, 0)
-            dec.start()
+            val dc = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
+            dec = dc
+            dc.configure(fmt, null, null, 0)
+            dc.start()
             var srcRate = if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE) else sampleRate
             var ch = if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 1
-            var mono = ShortArray(sampleRate * 20)
-            var n = 0
+            var work = ShortArray(65536)
+            var cn = 0
+            var posF = 0.0
             val info = MediaCodec.BufferInfo()
             var inDone = false
             var outDone = false
             var stall = 0
-            val maxSamples = srcRate * 60 * 15
-            while (!outDone) {
-                if (!inDone) {
-                    val ii = dec.dequeueInputBuffer(5_000)
-                    if (ii >= 0) {
-                        val ib = dec.getInputBuffer(ii)!!
-                        val sz = ex.readSampleData(ib, 0)
-                        if (sz < 0) { dec.queueInputBuffer(ii, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true }
-                        else { dec.queueInputBuffer(ii, 0, sz, ex.sampleTime, 0); ex.advance() }
-                    }
-                }
-                val oi = dec.dequeueOutputBuffer(info, 5_000)
+            val maxOut = sampleRate * 60 * 15
+
+            fun handleOut(oi: Int) {
                 if (oi >= 0) {
                     stall = 0
-                    val ob = dec.getOutputBuffer(oi)
+                    val ob = dc.getOutputBuffer(oi)
                     if (ob != null && info.size > 0) {
                         ob.position(info.offset); ob.limit(info.offset + info.size)
                         val sb = ob.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                        val frames = sb.remaining() / ch
-                        if (n + frames > mono.size) mono = mono.copyOf(Math.max(mono.size * 2, n + frames))
-                        for (f in 0 until frames) {
-                            var acc = 0
-                            for (c in 0 until ch) acc += sb.get(f * ch + c).toInt()
-                            mono[n++] = (acc / ch).toShort()
+                        val frames = sb.remaining() / Math.max(1, ch)
+                        if (cn + frames + 2 > work.size) work = work.copyOf(Math.max(work.size * 2, cn + frames + 2))
+                        if (ch == 1) { sb.get(work, cn, frames) }
+                        else {
+                            val tmp = ShortArray(frames * ch)
+                            sb.get(tmp, 0, frames * ch)
+                            for (f in 0 until frames) {
+                                var acc = 0
+                                for (c in 0 until ch) acc += tmp[f * ch + c].toInt()
+                                work[cn + f] = (acc / ch).toShort()
+                            }
                         }
+                        val total = cn + frames
+                        val ratio = srcRate.toDouble() / sampleRate * spd
+                        var d = sink.data
+                        var sz = sink.size
+                        var p = posF
+                        while (true) {
+                            val i0 = p.toInt()
+                            if (i0 + 1 >= total) break
+                            if (sz >= d.size) { d = d.copyOf(d.size * 2); sink.data = d }
+                            val fr = p - i0
+                            d[sz++] = (work[i0] * (1 - fr) + work[i0 + 1] * fr).toInt().toShort()
+                            p += ratio
+                        }
+                        sink.size = sz
+                        val keep = Math.min(total, p.toInt())
+                        System.arraycopy(work, keep, work, 0, total - keep)
+                        cn = total - keep
+                        posF = p - keep
+                        if (sz > maxOut) outDone = true
                     }
-                    dec.releaseOutputBuffer(oi, false)
+                    dc.releaseOutputBuffer(oi, false)
                     if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outDone = true
-                    if (n > maxSamples) outDone = true
                 } else if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    val of = dec.outputFormat
+                    val of = dc.outputFormat
                     if (of.containsKey(MediaFormat.KEY_SAMPLE_RATE)) srcRate = of.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                     if (of.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) ch = Math.max(1, of.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
-                } else if (oi == MediaCodec.INFO_TRY_AGAIN_LATER && inDone) {
-                    stall++
-                    if (stall > 400) outDone = true
                 }
             }
-            if (n == 0) return null
-            /* remuestreo lineal: ratio = srcRate/44100 * speed */
-            val ratio = srcRate.toDouble() / sampleRate * speed
-            val outN = Math.max(1, (n / ratio).toInt())
-            val res = ShortArray(outN)
-            for (i in 0 until outN) {
-                val p = i * ratio
-                val i0 = p.toInt()
-                val i1 = Math.min(n - 1, i0 + 1)
-                val fr = p - i0
-                res[i] = (mono[Math.min(n - 1, i0)] * (1 - fr) + mono[i1] * fr).toInt().toShort()
+
+            while (!outDone && !stop()) {
+                var progressed = false
+                while (!inDone) {
+                    val ii = dc.dequeueInputBuffer(0)
+                    if (ii < 0) break
+                    val ib = dc.getInputBuffer(ii)!!
+                    val sz = ex.readSampleData(ib, 0)
+                    if (sz < 0) { dc.queueInputBuffer(ii, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true }
+                    else { dc.queueInputBuffer(ii, 0, sz, ex.sampleTime, 0); ex.advance() }
+                    progressed = true
+                }
+                while (!outDone) {
+                    val oi = dc.dequeueOutputBuffer(info, 0)
+                    if (oi == MediaCodec.INFO_TRY_AGAIN_LATER) break
+                    handleOut(oi)
+                    progressed = true
+                }
+                if (!progressed && !outDone) {
+                    val oi = dc.dequeueOutputBuffer(info, 4_000)
+                    if (oi == MediaCodec.INFO_TRY_AGAIN_LATER) { if (inDone && ++stall > 500) outDone = true }
+                    else handleOut(oi)
+                }
             }
-            return res
         } finally {
+            sink.done = true
             try { dec?.stop() } catch (e: Exception) { }
             try { dec?.release() } catch (e: Exception) { }
             try { ex.release() } catch (e: Exception) { }
@@ -785,4 +853,11 @@ class SeqDecoder(private val ctx: Context, private val uri: Uri, private val req
             }
         }
     }
+}
+
+/** Audio decodificado que va creciendo: el lector mira [size] y luego [data]. */
+class PcmSink(cap: Int) {
+    @Volatile var data = ShortArray(Math.max(1024, cap))
+    @Volatile var size = 0
+    @Volatile var done = false
 }

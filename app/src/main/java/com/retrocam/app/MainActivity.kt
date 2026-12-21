@@ -84,6 +84,10 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
     private lateinit var tuneVal: TextView
     private lateinit var tunePresets: LinearLayout
     private lateinit var catRow: LinearLayout
+    private var catScrollX = 0
+    private var tuneScrollX = 0
+    private lateinit var tuneScroll: android.widget.HorizontalScrollView
+    private lateinit var catScroll: android.widget.HorizontalScrollView
     private lateinit var emuRow: LinearLayout
     private lateinit var emuScroll: HorizontalScrollView
     private var drawerOpen = false
@@ -544,7 +548,9 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         tuneBox.orientation = LinearLayout.VERTICAL
         tuneBox.setPadding(dp(16), dp(10), dp(16), 0)
         tuneParams = hRow(this)
-        tuneBox.addView(hScroll(this, tuneParams), lp(MATCH, WRAP, 0, 0, 0, dp(8)))
+        tuneScroll = hScroll(this, tuneParams)
+        tuneScroll.setOnScrollChangeListener { _, x, _, _, _ -> tuneScrollX = x }
+        tuneBox.addView(tuneScroll, lp(MATCH, WRAP, 0, 0, 0, dp(8)))
         val sr = hRow(this)
         tuneSlider = SeekBar(this)
         tuneSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -578,6 +584,8 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         emuBox.setPadding(0, dp(6), 0, 0)
         catRow = hRow(this)
         val cs = hScroll(this, catRow)
+        catScroll = cs
+        cs.setOnScrollChangeListener { _, x, _, _, _ -> catScrollX = x }
         cs.setPadding(dp(16), dp(2), dp(16), dp(8))
         emuBox.addView(cs, lp(MATCH, WRAP))
         emuRow = hRow(this)
@@ -623,7 +631,9 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         for ((k, d) in TUNE) {
             tuneParams.addView(chip(this, d.label, tuneKey == k && !presetsShown(), acc) { selectTune(k) }, lp(WRAP, WRAP, 0, 0, dp(5), 0))
         }
-        tuneParams.addView(chip(this, "★", presetsShown(), acc) { showPresets(!presetsShown()) })
+        tuneParams.addView(chip(this, "★", presetsShown(), acc) { showPresets(!presetsShown()) }, lp(WRAP, WRAP, 0, 0, dp(5), 0))
+        tuneParams.addView(chip(this, T.t("+ GUARDAR", "+ SAVE"), false, C_TEXT) { askPresetName() })
+        if (::tuneScroll.isInitialized) tuneScroll.post { tuneScroll.scrollTo(tuneScrollX, 0) }
     }
 
     private fun presetsShown(): Boolean {
@@ -689,7 +699,6 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
             }
             tunePresets.addView(c, lp(WRAP, WRAP, 0, 0, dp(5), 0))
         }
-        tunePresets.addView(chip(this, T.t("+ GUARDAR", "+ SAVE"), true, C_TEXT) { askPresetName() })
     }
 
     private fun askPresetName() {
@@ -714,6 +723,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         for ((k, v) in CATS) {
             catRow.addView(chip(this, T.t(v.first, v.second), cat == k) { cat = k; buildCatRow(); buildEmuRow() }, lp(WRAP, WRAP, 0, 0, dp(7), 0))
         }
+        if (::catScroll.isInitialized) catScroll.post { catScroll.scrollTo(catScrollX, 0) }
     }
 
     private fun buildEmuRow() {
@@ -798,9 +808,11 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
     /* ---------------------------------------------------------------- */
     private fun stepCam(d: Int) {
         if (engine.isRecording || counting) return
-        val i = Cams.all.indexOfFirst { it.id == engine.cam.id }
-        val n = (i + d + Cams.all.size) % Cams.all.size
-        applyCam(Cams.all[n], true, true)
+        val list = Cams.all.filter { cat == "all" || it.cat == cat }.ifEmpty { Cams.all }
+        var i = list.indexOfFirst { it.id == engine.cam.id }
+        if (i < 0) { i = if (d > 0) -1 else 0 }
+        val n = ((i + d) % list.size + list.size) % list.size
+        applyCam(list[n], true, true)
     }
 
     private fun applyCam(c: Cam, rebuild: Boolean, scroll: Boolean = false) {
@@ -867,20 +879,26 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         val steps = floatArrayOf(1f, 1.5f, 2f, 3f, 4f)
         val box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
-        box.background = roundBg(0xF2121217.toInt(), 16, this, C_LINE2, 1)
-        box.setPadding(dp(6), dp(6), dp(6), dp(6))
+        box.background = roundBg(0xF2121217.toInt(), 18, this, C_LINE2, 1)
+        box.setPadding(dp(8), dp(8), dp(8), dp(8))
         val pw = android.widget.PopupWindow(box, WRAP, WRAP, true)
         pw.elevation = dp(8).toFloat()
-        for (st in steps) {
+        var rowL: LinearLayout? = null
+        for ((k, st) in steps.withIndex()) {
+            if (k % 3 == 0) { rowL = LinearLayout(this); rowL.orientation = LinearLayout.HORIZONTAL; box.addView(rowL, lp(WRAP, WRAP)) }
             val cur = Math.abs(engine.zoom - st) < .08f
             val t = label(this, if (st == st.toInt().toFloat()) "${st.toInt()}×" else String.format("%.1f×", st), 14f, if (cur) 0xFF0B0B0E.toInt() else C_TEXT, true)
             t.gravity = Gravity.CENTER
-            t.setPadding(dp(22), dp(9), dp(22), dp(9))
-            t.background = if (cur) roundBg(C_TEXT, 100, this) else null
+            t.background = if (cur) roundBg(C_TEXT, 100, this) else roundBg(0x14FFFFFF, 100, this)
             t.setOnClickListener { pw.dismiss(); glideZoom(st) }
-            box.addView(t, lp(WRAP, WRAP, 0, dp(1), 0, dp(1)))
+            rowL!!.addView(t, lp(dp(54), dp(38), dp(3), dp(3), dp(3), dp(3)))
         }
-        pw.showAsDropDown(anchor, 0, dp(6))
+        val loc = IntArray(2)
+        anchor.getLocationOnScreen(loc)
+        box.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        val x = loc[0] + anchor.width / 2 - box.measuredWidth / 2
+        val y = loc[1] - box.measuredHeight - dp(8)
+        pw.showAtLocation(anchor, Gravity.NO_GRAVITY, x.coerceAtLeast(dp(8)), if (y < dp(8)) loc[1] + anchor.height + dp(8) else y)
     }
 
     /** Zoom que se desliza suave hasta el valor (como el zoom de una cámara de verdad). */
@@ -889,8 +907,8 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         val from = engine.zoom
         if (Math.abs(target - from) < .005f) { setZoom(target); return }
         val va = android.animation.ValueAnimator.ofFloat(from, target)
-        va.duration = (380 + 260 * Math.abs(target - from)).toLong().coerceAtMost(900L)
-        va.interpolator = android.view.animation.PathInterpolator(.22f, .9f, .25f, 1f)
+        va.duration = (1000 + 700 * Math.abs(target - from)).toLong().coerceAtMost(2600L)
+        va.interpolator = android.view.animation.PathInterpolator(.3f, .0f, .2f, 1f)
         va.addUpdateListener { setZoom(it.animatedValue as Float, true) }
         zoomAnim = va
         va.start()
@@ -991,7 +1009,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         box.addView(row(switchRow(T.t("Cuadrícula", "Grid"), prefs.grid) { prefs.grid = it; refreshTop() }))
 
         box.addView(sectionTitle(T.t("FOTOS Y VIDEOS", "PHOTOS AND VIDEOS")))
-        box.addView(row(switchRow(T.t("Fecha de la época de cada cámara", "Era date for each camera"), prefs.eraDate) { prefs.eraDate = it; applyCam(engine.cam, false) }))
+        box.addView(row(switchRow(T.t("Fecha de época en la marca (ej. 2004 en la Digicam)", "Period date on the stamp (e.g. 2004 on the Digicam)"), prefs.eraDate) { prefs.eraDate = it; applyCam(engine.cam, false) }))
         box.addView(row(switchRow(T.t("Imprimir fecha en fotos y videos", "Print date on photos and videos"), prefs.dateStamp) { prefs.dateStamp = it; applyCam(engine.cam, false) }))
         box.addView(row(switchRow(T.t("Tamaño real de cada cámara (ej. Nokia 0.3 MP)", "Real size of each camera (e.g. Nokia 0.3 MP)"), prefs.realSize) { prefs.realSize = it; Pipeline.realSize = it }))
         box.addView(row(switchRow(T.t("Más ruido", "Extra noise"), prefs.extraNoise) { prefs.extraNoise = it; engine.fx.extraNoise = it }))
@@ -1024,7 +1042,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         wm.addView(et, lp(MATCH, WRAP))
         box.addView(row(wm))
 
-        box.addView(label(this, "RetroCam 11.0 · Kotlin", 11f, C_DIM), lp(WRAP, WRAP, 0, dp(14), 0, 0))
+        box.addView(label(this, "RetroCam 11.0 · KALION", 11f, C_DIM), lp(WRAP, WRAP, 0, dp(14), 0, 0))
         showSheet(this, box, .88f)
     }
 
@@ -1137,6 +1155,12 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         }
         ui.postDelayed({
             if (prefs.sound) sfx.play("digital")
+            ui.postDelayed({ doCapture(screenFlash, after) }, if (prefs.sound) 130L else 0L)
+        }, if (screenFlash) 350L else 0L)
+    }
+
+    private fun doCapture(screenFlash: Boolean, after: (() -> Unit)?) {
+        run {
             engine.takePhoto { res ->
                 engine.fx.flashLive = false
                 if (screenFlash) whiteFlash.visibility = View.GONE
@@ -1152,7 +1176,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
                 whiteFlash.alpha = .55f
                 whiteFlash.animate().alpha(0f).setDuration(160).withEndAction { whiteFlash.visibility = View.GONE }.start()
             }
-        }, if (screenFlash) 350L else 0L)
+        }
     }
 
     private fun startVideo() {

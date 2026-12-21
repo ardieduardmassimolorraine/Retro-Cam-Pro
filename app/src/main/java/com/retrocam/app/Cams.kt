@@ -20,7 +20,7 @@ class AudioProfile(val hp: Float, val lp: Float, val rate: Int, val bits: Int, v
                    val agc: Boolean, val hiss: Float, val wow: Float, val hum: Float)
 
 object Cams {
-    val all: List<Cam> = listOf(
+    private val base: List<Cam> = listOf(
         Cam(id="digicam", name="DIGICAM 04", nameEn="DIGICAM 04", tag="1.3 MP · 2004", tagEn="1.3 MP · 2004",
             mp="1.3 MP", iso="ISO 100", sw=0xFF9CB4D8.toInt(), w=336, h=448,
             sat=0.86f, con=1.0f, tint=floatArrayOf(0.98f, 1.0f, 1.06f),
@@ -484,7 +484,7 @@ object Cams {
             scan=false, bw=false, leak=false, vhs=false, fisheye=false, film=false,
             gain=1.12f, lift=3.0f, ghost=0.1f, vfps=22, snd="digital",
             tsColor=0xFFFFA23C.toInt(), tsShadow=0xD9000000.toInt(), jq=0.5f, outW=864,
-            hud="CCD Z · 2.0MP", cat="foto", sharp=0.32f, bloom=0.3f, aeK=0.55f, vs=360, osd="AUTO · CCD",
+            hud="CCD Z · 2.0MP", cat="video", sharp=0.32f, bloom=0.3f, aeK=0.55f, vs=360, osd="AUTO · CCD",
             split=floatArrayOf(1.0f, 0.0f, -2.0f, 7.0f, 2.0f, -5.0f), yr=2002,
             blocky=true, B=8, blk=0.1f,
             dust=false, events=null, glitch=false, flashfx=0.0f, gb=false, pix=false,
@@ -572,7 +572,32 @@ object Cams {
             split=floatArrayOf(0.0f, 0.0f, 3.0f, -2.0f, -3.0f, 4.0f), yr=2010,
             blocky=true, B=8, blk=0.12f,
             dust=false, events=null, glitch=false, flashfx=0.0f, gb=false, pix=false,
-            audio=AudioProfile(200.0f, 4800.0f, 16000, 11, 0.9f, true, 0.002f, 0.0f, 0.0f))
+            audio=AudioProfile(200.0f, 4800.0f, 16000, 11, 0.9f, true, 0.002f, 0.0f, 0.0f)),
+        Cam(id="toycam", name="TOY CAM 03", nameEn="TOY CAM 03", tag="0.1 MP · llavero de juguete", tagEn="0.1 MP · toy keychain cam",
+            mp="0.1 MP", iso="ISO 100", sw=0xFFE07AA8.toInt(), w=144, h=192,
+            sat=1.3f, con=1.2f, tint=floatArrayOf(1.04f, 1.0f, 0.94f),
+            noise=0.16f, cn=0.07f, vig=0.6f, chroma=1, bleed=1,
+            scan=false, bw=false, leak=false, vhs=false, fisheye=false, film=false,
+            gain=1.1f, lift=10.0f, ghost=0.2f, vfps=10, snd="digital",
+            tsColor=0xFFFF5A5A.toInt(), tsShadow=0xCC000000.toInt(), jq=0.3f, outW=576,
+            hud="TOY CAM · 0.1MP", cat="cel", sharp=0.1f, bloom=0.1f, aeK=0.8f, vs=192, osd="PHOTO",
+            split=floatArrayOf(0.0f, 2.0f, 4.0f, -3.0f, -4.0f, 5.0f), yr=2003,
+            blocky=true, B=8, blk=0.3f,
+            dust=false, events=null, glitch=false, flashfx=0.0f, gb=false, pix=false,
+            audio=AudioProfile(420.0f, 2600.0f, 8000, 8, 1.3f, true, 0.003f, 0.008f, 0.0f)),
+        Cam(id="dream", name="DREAM", nameEn="DREAM", tag="sueño · brillo etéreo", tagEn="dream · ethereal glow",
+            mp="3 MP", iso="ISO 50", sw=0xFFC9B3F0.toInt(), w=312, h=416,
+            sat=1.08f, con=0.82f, tint=floatArrayOf(1.06f, 0.97f, 1.1f),
+            noise=0.035f, cn=0.0f, vig=0.55f, chroma=1, bleed=1,
+            scan=false, bw=false, leak=true, vhs=false, fisheye=false, film=false,
+            gain=1.06f, lift=22.0f, ghost=0.55f, vfps=24, snd="digital",
+            tsColor=0xFFFFFFFF.toInt(), tsShadow=0x80704090.toInt(), jq=0.55f, outW=1080,
+            hud="DREAM · ∞", cat="film", sharp=0.0f, bloom=0.55f, aeK=0.6f, vs=416, osd="☾ DREAM",
+            split=floatArrayOf(2.0f, 0.0f, -2.0f, 6.0f, 3.0f, -5.0f), yr=2012,
+            blocky=false, B=4, blk=0.0f,
+            dust=false, events=null, glitch=false, flashfx=0.0f, gb=false, pix=false,
+            audio=AudioProfile(110.0f, 6500.0f, 22050, 14, 0.7f, true, 0.0006f, 0.006f, 0.0f))
     )
-    fun byId(id: String?): Cam = all.firstOrNull { it.id == id } ?: all[0]
+    val all: List<Cam> = base.sortedBy { c -> CATS.indexOfFirst { it.first == c.cat } }
+    fun byId(id: String?): Cam = all.firstOrNull { it.id == id } ?: base[0]
 }

@@ -34,9 +34,7 @@ class GalleryActivity : AppCompatActivity() {
 
     private lateinit var prefs: Prefs
     private lateinit var grid: GridView
-    private lateinit var filterRow: LinearLayout
     private lateinit var typeRow: LinearLayout
-    private lateinit var camScroll: android.widget.HorizontalScrollView
     private lateinit var gridHost: SwipeLayout
     private lateinit var title: TextView
     private lateinit var empty: TextView
@@ -115,15 +113,10 @@ class GalleryActivity : AppCompatActivity() {
         head.addView(title, lp(0, WRAP).also { it.weight = 1f })
         col.addView(head, lp(MATCH, WRAP))
 
-        /* arriba: solo FOTOS / VIDEOS; debajo: una fila de secciones con el nombre de cada cámara */
+        /* arriba: TODO / FOTOS / VIDEOS; deslizar de lado cambia de cámara */
         typeRow = hRow(this)
         typeRow.setPadding(dp(12), 0, dp(12), dp(8))
         col.addView(typeRow, lp(MATCH, WRAP))
-        filterRow = hRow(this)
-        camScroll = hScroll(this, filterRow)
-        camScroll.setPadding(dp(12), 0, dp(12), dp(8))
-        camScroll.clipToPadding = false
-        col.addView(camScroll, lp(MATCH, WRAP))
 
         val frame = FrameLayout(this)
         grid = GridView(this)
@@ -206,28 +199,6 @@ class GalleryActivity : AppCompatActivity() {
         val ids = Cams.all.map { it.id }.filter { id -> items.any { it.camId == id } }
         camSections = listOf("") + ids
         if (!camSections.contains(camFilter)) camFilter = ""
-        filterRow.removeAllViews()
-        for (id in camSections) {
-            val sel = id == camFilter
-            val cam = Cams.all.firstOrNull { it.id == id }
-            val name = if (cam == null) T.t("TODAS LAS CÁMARAS", "ALL CAMERAS") else (if (T.en) cam.nameEn else cam.name)
-            val n = if (cam == null) items.size else items.count { it.camId == id }
-            val acc = cam?.sw ?: C_TEXT
-            val t = label(this, "$name · $n", 12f, if (sel) 0xFF0B0B0E.toInt() else C_TEXT, true)
-            t.letterSpacing = .04f
-            t.gravity = Gravity.CENTER
-            t.setPadding(dp(14), dp(9), dp(14), dp(9))
-            t.background = if (sel) roundBg(acc, 100, this, acc, 1) else roundBg(0x14FFFFFF, 100, this, (acc and 0x00FFFFFF) or 0x80000000.toInt(), 1)
-            t.tag = id
-            t.setOnClickListener { camFilter = id; buildFilters(); applyFilter() }
-            filterRow.addView(t, lp(WRAP, WRAP, 0, 0, dp(7), 0))
-        }
-        camScroll.post {
-            for (i in 0 until filterRow.childCount) {
-                val v = filterRow.getChildAt(i)
-                if (v.tag == camFilter) { camScroll.smoothScrollTo(Math.max(0, v.left - dp(60)), 0); break }
-            }
-        }
     }
 
     /** Deslizar la cuadrícula a un lado cambia a la cámara siguiente / anterior. */
@@ -245,7 +216,8 @@ class GalleryActivity : AppCompatActivity() {
 
     private fun applyFilter() {
         shown = typeItems().let { l -> if (camFilter.isEmpty()) l else l.filter { it.camId == camFilter } }
-        title.text = T.t("GALERÍA", "GALLERY") + "  ·  " + shown.size
+        val cm = Cams.all.firstOrNull { it.id == camFilter }
+        title.text = T.t("GALERÍA", "GALLERY") + (if (cm != null) "  ·  " + (if (T.en) cm.nameEn else cm.name) else "") + "  ·  " + shown.size
         empty.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
         adapter.notifyDataSetChanged()
     }
