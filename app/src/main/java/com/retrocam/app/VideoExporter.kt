@@ -203,7 +203,7 @@ class VideoExporter(
                 }
                 bm.setPixels(out, 0, dd[0], 0, 0, dd[0], dd[1])
                 fcv.drawBitmap(bm, null, dst, paint)
-                Stamp.draw(fcv, W, H, cam, prefs)
+                Stamp.draw(fcv, W, H, cam, prefs, false, true)
                 fb.getPixels(fpx, 0, W, 0, 0, W, H)
                 var idx = -1
                 var tries = 0
@@ -302,29 +302,33 @@ class VideoExporter(
 
     private fun fillYuv(img: android.media.Image, px: IntArray, w: Int, h: Int) {
         val yp = img.planes[0]; val up = img.planes[1]; val vp = img.planes[2]
-        val yb = yp.buffer; val ub = up.buffer; val vb = vp.buffer
         val ys = yp.rowStride; val yps = yp.pixelStride
         val us = up.rowStride; val ups = up.pixelStride
         val vs = vp.rowStride; val vps = vp.pixelStride
-        val row = ByteArray(w)
-        for (y in 0 until h) {
-            val o = y * w
-            for (x in 0 until w) {
-                val p = px[o + x]
-                val r = (p shr 16) and 255; val g = (p shr 8) and 255; val b = p and 255
-                row[x] = (((66 * r + 129 * g + 25 * b + 128) shr 8) + 16).toByte()
-            }
-            if (yps == 1) { yb.position(y * ys); yb.put(row, 0, w) }
-            else for (x in 0 until w) yb.put(y * ys + x * yps, row[x])
-            if ((y and 1) == 0) {
-                val cy = y shr 1
-                for (x in 0 until w step 2) {
-                    val p = px[o + x]
-                    val r = (p shr 16) and 255; val g = (p shr 8) and 255; val b = p and 255
-                    val u = ((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128
-                    val v = ((112 * r - 94 * g - 18 * b + 128) shr 8) + 128
-                    ub.put(cy * us + (x shr 1) * ups, u.coerceIn(0, 255).toByte())
-                    vb.put(cy * vs + (x shr 1) * vps, v.coerceIn(0, 255).toByte())
+        Par.rows(h / 2) { c0, c1 ->
+            val yb = yp.buffer.duplicate(); val ub = up.buffer.duplicate(); val vb = vp.buffer.duplicate()
+            val row = ByteArray(w)
+            for (cy in c0 until c1) {
+                for (dy in 0..1) {
+                    val y = cy * 2 + dy
+                    val o = y * w
+                    for (x in 0 until w) {
+                        val p = px[o + x]
+                        val r = (p shr 16) and 255; val g = (p shr 8) and 255; val b = p and 255
+                        row[x] = (((66 * r + 129 * g + 25 * b + 128) shr 8) + 16).toByte()
+                    }
+                    if (yps == 1) { yb.position(y * ys); yb.put(row, 0, w) }
+                    else for (x in 0 until w) yb.put(y * ys + x * yps, row[x])
+                    if (dy == 0) {
+                        for (x in 0 until w step 2) {
+                            val p = px[o + x]
+                            val r = (p shr 16) and 255; val g = (p shr 8) and 255; val b = p and 255
+                            val u = ((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128
+                            val v = ((112 * r - 94 * g - 18 * b + 128) shr 8) + 128
+                            ub.put(cy * us + (x shr 1) * ups, u.coerceIn(0, 255).toByte())
+                            vb.put(cy * vs + (x shr 1) * vps, v.coerceIn(0, 255).toByte())
+                        }
+                    }
                 }
             }
         }

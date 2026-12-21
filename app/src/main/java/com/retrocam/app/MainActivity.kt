@@ -728,7 +728,12 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
 
     private fun buildEmuRow() {
         emuRow.removeAllViews()
-        for (c in Cams.all.filter { cat == "all" || it.cat == cat }) {
+        val favs = prefs.favs
+        val shown = camsIn(cat, favs)
+        if (shown.isEmpty()) {
+            emuRow.addView(label(this, T.t("Mantén pulsada una cámara para agregarla a favoritas ★", "Long-press a camera to add it to favorites ★"), 12f, C_DIM), lp(WRAP, dp(80)))
+        }
+        for (c in shown) {
             val sel = c.id == engine.cam.id
             val card = LinearLayout(this)
             card.orientation = LinearLayout.VERTICAL
@@ -740,9 +745,10 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
             val meta = LinearLayout(this)
             meta.orientation = LinearLayout.VERTICAL
             meta.setPadding(dp(10), dp(7), dp(10), dp(8))
-            val n = label(this, if (T.en) c.nameEn else c.name, 11.5f, C_TEXT, true)
+            val n = label(this, camTitle(c, favs), 11.5f, C_TEXT, true)
             n.setSingleLine(true)
             n.ellipsize = android.text.TextUtils.TruncateAt.END
+            n.tag = "name"
             meta.addView(n)
             val s = mono(TextView(this), 8.5f, C_DIM)
             s.setShadowLayer(0f, 0f, 0f, 0)
@@ -752,6 +758,12 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
             meta.addView(s, lp(WRAP, WRAP, 0, dp(2), 0, 0))
             card.addView(meta)
             card.setOnClickListener { if (!engine.isRecording && !counting) applyCam(c, true) }
+            card.setOnLongClickListener {
+                val on = prefs.toggleFav(c.id)
+                Toast.makeText(this, if (on) T.t("★ Agregada a favoritas", "★ Added to favorites") else T.t("Quitada de favoritas", "Removed from favorites"), Toast.LENGTH_SHORT).show()
+                if (cat == "fav") buildEmuRow() else n.text = camTitle(c, prefs.favs)
+                true
+            }
             emuRow.addView(card, lp(dp(104), WRAP, 0, 0, dp(8), 0))
         }
     }
@@ -808,7 +820,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
     /* ---------------------------------------------------------------- */
     private fun stepCam(d: Int) {
         if (engine.isRecording || counting) return
-        val list = Cams.all.filter { cat == "all" || it.cat == cat }.ifEmpty { Cams.all }
+        val list = camsIn(cat, prefs.favs).ifEmpty { Cams.all }
         var i = list.indexOfFirst { it.id == engine.cam.id }
         if (i < 0) { i = if (d > 0) -1 else 0 }
         val n = ((i + d) % list.size + list.size) % list.size
@@ -821,8 +833,6 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         engine.resetGhost()
         engine.pipelineAeReset()
         vf.pix = c.pix
-        vf.stampColor = c.tsColor
-        vf.stampShadow = c.tsShadow
         val acc = c.sw
         emuLabel.text = if (T.en) c.nameEn else c.name
         emuDot.background = roundBg(acc, 10, this)
@@ -836,7 +846,8 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         vf.hudTL = if (on) c.hud + "\n" + c.iso else null
         vf.hudBL = if (on) c.osd else null
         vf.hudClock = if (on) clockStr() else null
-        vf.stampText = if (prefs.dateStamp) Stamp.text(c, prefs.eraDate) else null
+        vf.stampCam = if (prefs.dateStamp || prefs.watermark.isNotEmpty()) c else null
+        vf.stampPrefs = prefs
         vf.invalidate()
         if (rebuild) {
             refreshEmuSel()
@@ -878,27 +889,26 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
     private fun showZoomMenu(anchor: View) {
         val steps = floatArrayOf(1f, 1.5f, 2f, 3f, 4f)
         val box = LinearLayout(this)
-        box.orientation = LinearLayout.VERTICAL
-        box.background = roundBg(0xF2121217.toInt(), 18, this, C_LINE2, 1)
-        box.setPadding(dp(8), dp(8), dp(8), dp(8))
+        box.orientation = LinearLayout.HORIZONTAL
+        box.background = roundBg(0xF0101014.toInt(), 100, this, 0x33FFFFFF, 1)
+        box.setPadding(dp(6), dp(6), dp(6), dp(6))
         val pw = android.widget.PopupWindow(box, WRAP, WRAP, true)
-        pw.elevation = dp(8).toFloat()
-        var rowL: LinearLayout? = null
-        for ((k, st) in steps.withIndex()) {
-            if (k % 3 == 0) { rowL = LinearLayout(this); rowL.orientation = LinearLayout.HORIZONTAL; box.addView(rowL, lp(WRAP, WRAP)) }
+        pw.elevation = dp(10).toFloat()
+        pw.animationStyle = android.R.style.Animation_Dialog
+        for (st in steps) {
             val cur = Math.abs(engine.zoom - st) < .08f
-            val t = label(this, if (st == st.toInt().toFloat()) "${st.toInt()}×" else String.format("%.1f×", st), 14f, if (cur) 0xFF0B0B0E.toInt() else C_TEXT, true)
+            val t = label(this, if (st == st.toInt().toFloat()) "${st.toInt()}×" else String.format("%.1f×", st), 13.5f, if (cur) 0xFF0B0B0E.toInt() else C_TEXT, true)
             t.gravity = Gravity.CENTER
-            t.background = if (cur) roundBg(C_TEXT, 100, this) else roundBg(0x14FFFFFF, 100, this)
+            t.background = if (cur) roundBg(C_TEXT, 100, this) else null
             t.setOnClickListener { pw.dismiss(); glideZoom(st) }
-            rowL!!.addView(t, lp(dp(54), dp(38), dp(3), dp(3), dp(3), dp(3)))
+            box.addView(t, lp(dp(46), dp(40), dp(1), 0, dp(1), 0))
         }
         val loc = IntArray(2)
         anchor.getLocationOnScreen(loc)
         box.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
-        val x = loc[0] + anchor.width / 2 - box.measuredWidth / 2
-        val y = loc[1] - box.measuredHeight - dp(8)
-        pw.showAtLocation(anchor, Gravity.NO_GRAVITY, x.coerceAtLeast(dp(8)), if (y < dp(8)) loc[1] + anchor.height + dp(8) else y)
+        val sw = resources.displayMetrics.widthPixels
+        val x = (loc[0] + anchor.width / 2 - box.measuredWidth / 2).coerceIn(dp(8), sw - box.measuredWidth - dp(8))
+        pw.showAtLocation(anchor, Gravity.NO_GRAVITY, x, loc[1] + anchor.height + dp(8))
     }
 
     /** Zoom que se desliza suave hasta el valor (como el zoom de una cámara de verdad). */
@@ -906,10 +916,19 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         zoomAnim?.cancel()
         val from = engine.zoom
         if (Math.abs(target - from) < .005f) { setZoom(target); return }
-        val va = android.animation.ValueAnimator.ofFloat(from, target)
-        va.duration = (1000 + 700 * Math.abs(target - from)).toLong().coerceAtMost(2600L)
-        va.interpolator = android.view.animation.PathInterpolator(.3f, .0f, .2f, 1f)
-        va.addUpdateListener { setZoom(it.animatedValue as Float, true) }
+        /* se anima el logaritmo del zoom: igual de suave y rápido al acercar que al alejar */
+        val l0 = Math.log(from.toDouble()); val l1 = Math.log(target.toDouble())
+        val octaves = Math.abs(l1 - l0) / Math.log(2.0)
+        val va = android.animation.ValueAnimator.ofFloat(0f, 1f)
+        va.duration = (600 + 1000 * octaves).toLong()
+        va.interpolator = android.view.animation.AccelerateDecelerateInterpolator()
+        va.addUpdateListener {
+            val t = it.animatedValue as Float
+            setZoom(Math.exp(l0 + (l1 - l0) * t).toFloat(), true)
+        }
+        va.addListener(object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationEnd(a: android.animation.Animator) { setZoom(target, false) }
+        })
         zoomAnim = va
         va.start()
     }
@@ -917,11 +936,12 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
     private fun setZoom(z: Float, fromAnim: Boolean = false) {
         if (!fromAnim) zoomAnim?.cancel()
         engine.zoom = z
-        zoomChip.text = String.format("%.1f×", z)
-        zoomHud.text = String.format("%.1f×", z)
+        val t = String.format("%.1f×", z)
+        zoomChip.text = t
+        zoomHud.text = t
         zoomHud.animate().cancel()
         zoomHud.alpha = 1f
-        zoomHud.animate().alpha(0f).setStartDelay(1200).setDuration(300).start()
+        if (!fromAnim) zoomHud.animate().alpha(0f).setStartDelay(1200).setDuration(300).start()
     }
 
     private fun setVideoMode(v: Boolean) {
@@ -1010,7 +1030,12 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
 
         box.addView(sectionTitle(T.t("FOTOS Y VIDEOS", "PHOTOS AND VIDEOS")))
         box.addView(row(switchRow(T.t("Fecha de época en la marca (ej. 2004 en la Digicam)", "Period date on the stamp (e.g. 2004 on the Digicam)"), prefs.eraDate) { prefs.eraDate = it; applyCam(engine.cam, false) }))
-        box.addView(row(switchRow(T.t("Imprimir fecha en fotos y videos", "Print date on photos and videos"), prefs.dateStamp) { prefs.dateStamp = it; applyCam(engine.cam, false) }))
+        box.addView(row(switchRow(T.t("Imprimir fecha y hora en fotos y videos", "Print date and time on photos and videos"), prefs.dateStamp) { prefs.dateStamp = it; applyCam(engine.cam, false) }))
+        box.addView(row(choiceRow(T.t("Qué imprimir", "What to print"), intArrayOf(0, 1, 2), { listOf(T.t("FECHA", "DATE"), T.t("FECHA Y HORA", "DATE + TIME"), T.t("HORA", "TIME"))[it] }, prefs.stampContent) { prefs.stampContent = it; applyCam(engine.cam, false) }))
+        box.addView(row(choiceRow(T.t("Estilo del sello", "Stamp style"), intArrayOf(0, 1, 2, 3, 4, 5), { listOf("AUTO", "DIGITAL", "VHS", "REC", "LCD", T.t("LIMPIO", "CLEAN"))[it] }, prefs.stampStyle) { prefs.stampStyle = it; applyCam(engine.cam, false) }))
+        box.addView(row(choiceRow(T.t("Formato de fecha (D día · M mes · A año · MES = DIC 21 2004)", "Date format (D day · M month · A year · MON = DEC 21 2004)"), intArrayOf(0, 1, 2, 3, 4), { listOf("D M A", "A M D", T.t("MES", "MON"), "D/M/A", "A.M.D")[it] }, prefs.stampFmt) { prefs.stampFmt = it; applyCam(engine.cam, false) }))
+        box.addView(row(choiceRow(T.t("Posición (↘ abajo der. · ↙ abajo izq. · ↗ arriba der. · ↖ arriba izq.)", "Position (↘ bottom R · ↙ bottom L · ↗ top R · ↖ top L)"), intArrayOf(0, 1, 2, 3), { listOf("↘", "↙", "↗", "↖")[it] }, prefs.stampPos) { prefs.stampPos = it; applyCam(engine.cam, false) }))
+        box.addView(row(choiceRow(T.t("Tamaño del sello", "Stamp size"), intArrayOf(0, 1, 2), { listOf(T.t("PEQUEÑO", "SMALL"), T.t("NORMAL", "NORMAL"), T.t("GRANDE", "LARGE"))[it] }, prefs.stampSize) { prefs.stampSize = it; applyCam(engine.cam, false) }))
         box.addView(row(switchRow(T.t("Tamaño real de cada cámara (ej. Nokia 0.3 MP)", "Real size of each camera (e.g. Nokia 0.3 MP)"), prefs.realSize) { prefs.realSize = it; Pipeline.realSize = it }))
         box.addView(row(switchRow(T.t("Más ruido", "Extra noise"), prefs.extraNoise) { prefs.extraNoise = it; engine.fx.extraNoise = it }))
         box.addView(row(switchRow(T.t("Espejo en cámara frontal", "Mirror front camera"), prefs.mirror) { prefs.mirror = it }))
@@ -1042,7 +1067,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         wm.addView(et, lp(MATCH, WRAP))
         box.addView(row(wm))
 
-        box.addView(label(this, "RetroCam 11.0 · KALION", 11f, C_DIM), lp(WRAP, WRAP, 0, dp(14), 0, 0))
+        box.addView(label(this, "RetroCam 11.3 · KALION", 11f, C_DIM), lp(WRAP, WRAP, 0, dp(14), 0, 0))
         showSheet(this, box, .88f)
     }
 
@@ -1059,7 +1084,9 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
             r.addView(c, lp(0, WRAP, 0, 0, dp(5), 0).also { it.weight = 1f })
         }
         for ((idx, c) in chips.withIndex()) {
-            c.setPadding(dp(4), dp(8), dp(4), dp(8))
+            c.setPadding(dp(3), dp(8), dp(3), dp(8))
+            if (values.size >= 5) c.textSize = 10.5f
+            c.setSingleLine(true)
             c.setOnClickListener {
                 onPick(values[idx])
                 for ((j, o) in chips.withIndex()) paintChip(o, j == idx)
@@ -1154,7 +1181,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
             engine.fx.flashLive = true
         }
         ui.postDelayed({
-            if (prefs.sound) sfx.play("digital")
+            if (prefs.sound) sfx.play("recOn", .7f)
             ui.postDelayed({ doCapture(screenFlash, after) }, if (prefs.sound) 130L else 0L)
         }, if (screenFlash) 350L else 0L)
     }

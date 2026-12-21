@@ -38,6 +38,26 @@ class Prefs(ctx: Context) {
     var eraDate: Boolean
         get() = sp.getBoolean("eraDate", true)
         set(v) { sp.edit().putBoolean("eraDate", v).apply() }
+    /** Contenido del sello: 0 fecha, 1 fecha y hora, 2 solo hora. */
+    var stampContent: Int
+        get() = sp.getInt("stampContent", 0)
+        set(v) { sp.edit().putInt("stampContent", v).apply() }
+    /** Estilo: 0 AUTO, 1 DIGITAL, 2 VHS, 3 CAM (REC), 4 LCD, 5 LIMPIO. */
+    var stampStyle: Int
+        get() = sp.getInt("stampStyle", 0)
+        set(v) { sp.edit().putInt("stampStyle", v).apply() }
+    /** Posición: 0 abajo der., 1 abajo izq., 2 arriba der., 3 arriba izq. */
+    var stampPos: Int
+        get() = sp.getInt("stampPos", 0)
+        set(v) { sp.edit().putInt("stampPos", v).apply() }
+    /** Formato de fecha: 0 DD MM AAAA, 1 'AA MM DD, 2 MES DD AAAA, 3 DD/MM/AAAA, 4 AAAA.MM.DD. */
+    var stampFmt: Int
+        get() = sp.getInt("stampFmt", 0)
+        set(v) { sp.edit().putInt("stampFmt", v).apply() }
+    /** Tamaño: 0 pequeño, 1 normal, 2 grande. */
+    var stampSize: Int
+        get() = sp.getInt("stampSize", 1)
+        set(v) { sp.edit().putInt("stampSize", v).apply() }
     var dateStamp: Boolean
         get() = sp.getBoolean("dateStamp", false)
         set(v) { sp.edit().putBoolean("dateStamp", v).apply() }
@@ -76,6 +96,16 @@ class Prefs(ctx: Context) {
     var timer: Int
         get() = sp.getInt("timer", 0)
         set(v) { sp.edit().putInt("timer", v).apply() }
+    /** Cámaras favoritas (ids separados por coma). */
+    var favs: Set<String>
+        get() = (sp.getString("favs", "") ?: "").split(",").filter { it.isNotEmpty() }.toSet()
+        set(v) { sp.edit().putString("favs", v.joinToString(",")).apply() }
+    fun toggleFav(id: String): Boolean {
+        val s = favs.toMutableSet()
+        val on = if (s.contains(id)) { s.remove(id); false } else { s.add(id); true }
+        favs = s
+        return on
+    }
     /** Fotos seguidas por disparo: 0 = una sola; 3, 5, 8, 10, 20. */
     var burst: Int
         get() = sp.getInt("burst", 0)
@@ -126,7 +156,7 @@ class Prefs(ctx: Context) {
 /** Ajustes rápidos integrados (los mismos que la versión web). */
 object BuiltinPresets {
     class P(val es: String, val en: String, val adj: Adj, val ev: Float)
-    val all = listOf(
+    private val base = listOf(
         P("RESTABLECER", "RESET", Adj(1f, 1f, 1f, 0f, 0f), 0f),
         P("OSCURO", "DARK", Adj(.85f, 1.12f, .85f, -.15f, -.3f), 0f),
         P("VIBRANTE", "VIVID", Adj(1.05f, 1.1f, 1.45f, .1f, 0f), 0f),
@@ -140,9 +170,25 @@ object BuiltinPresets {
         P("VERANO", "SUMMER", Adj(1.08f, 1.1f, 1.3f, .3f, 0f), .25f),
         P("CINE", "CINEMA", Adj(.95f, 1.2f, .85f, -.1f, -.15f), -.25f)
     )
+    /** Los ajustes se exageran un poco para que se noten bien sobre cualquier cámara. */
+    val all = base.map { q ->
+        if (q.es == "RESTABLECER") q else {
+            fun k(v: Float, lo: Float, hi: Float) = (1f + (v - 1f) * 1.45f).coerceIn(lo, hi)
+            P(q.es, q.en, Adj(k(q.adj.b, .6f, 1.4f), k(q.adj.c, .6f, 1.5f), k(q.adj.s, 0f, 2f),
+                (q.adj.t * 1.45f).coerceIn(-1f, 1f), (q.adj.sh * 1.45f).coerceIn(-1f, 1f)), (q.ev * 1.3f).coerceIn(-2f, 2f))
+        }
+    }
 }
 
 val CATS = listOf(
-    "all" to ("TODAS" to "ALL"), "old" to ("ANTIGUAS" to "VINTAGE"), "found" to ("ENCONTRADAS" to "FOUND"),
-    "video" to ("VIDEO" to "VIDEO"), "foto" to ("FOTO" to "PHOTO"), "cel" to ("CELULAR" to "PHONE"), "film" to ("PELÍCULA" to "FILM"), "terror" to ("TERROR" to "HORROR")
+    "all" to ("TODAS" to "ALL"), "foto" to ("FOTO" to "PHOTO"), "video" to ("VIDEO" to "VIDEO"),
+    "old" to ("ANTIGUAS" to "VINTAGE"), "found" to ("ENCONTRADAS" to "FOUND"), "cel" to ("CELULAR" to "PHONE"),
+    "film" to ("PELÍCULA" to "FILM"), "terror" to ("TERROR" to "HORROR"), "fav" to ("FAVORITAS" to "FAVORITES")
 )
+
+/** Cámaras de una sección (TODAS / una categoría / FAVORITAS). */
+fun camsIn(cat: String, favs: Set<String>): List<Cam> =
+    Cams.all.filter { cat == "all" || (cat == "fav" && it.id in favs) || it.cat == cat }
+
+/** Nombre con estrella si es favorita. */
+fun camTitle(c: Cam, favs: Set<String>): String = (if (c.id in favs) "★ " else "") + (if (T.en) c.nameEn else c.name)

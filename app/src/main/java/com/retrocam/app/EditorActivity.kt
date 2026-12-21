@@ -270,7 +270,8 @@ class EditorActivity : AppCompatActivity() {
                     }
                     camRow.addView(box, lp(WRAP, WRAP, 0, 0, dp(9), 0))
                 }
-                for (c in Cams.all.filter { edCat == "all" || it.cat == edCat }) {
+                val favs = prefs.favs
+                for (c in camsIn(edCat, favs)) {
                     val box = LinearLayout(this)
                     box.orientation = LinearLayout.VERTICAL
                     box.gravity = Gravity.CENTER_HORIZONTAL
@@ -278,12 +279,18 @@ class EditorActivity : AppCompatActivity() {
                     val art = CamArtView(this, c, 12)
                     art.selectedArt = sel
                     box.addView(art, lp(dp(74), dp(58)))
-                    val n = label(this, if (T.en) c.nameEn else c.name, 9.5f, if (sel) C_TEXT else C_DIM, sel)
+                    val n = label(this, camTitle(c, favs), 9.5f, if (sel) C_TEXT else C_DIM, sel)
                     n.setSingleLine(true)
                     n.ellipsize = android.text.TextUtils.TruncateAt.END
                     n.gravity = Gravity.CENTER
                     box.addView(n, lp(dp(74), WRAP, 0, dp(4), 0, 0))
                     box.tag = c.id
+                    box.setOnLongClickListener {
+                        val on = prefs.toggleFav(c.id)
+                        Toast.makeText(this, if (on) T.t("★ Agregada a favoritas", "★ Added to favorites") else T.t("Quitada de favoritas", "Removed from favorites"), Toast.LENGTH_SHORT).show()
+                        if (edCat == "fav") buildPanel() else n.text = camTitle(c, prefs.favs)
+                        true
+                    }
                     box.setOnClickListener {
                         cam = c
                         origMode = false
@@ -561,7 +568,8 @@ class EditorActivity : AppCompatActivity() {
             try {
                 val d = seqDec
                 if (d != null && !useRetr) {
-                    if (!d.next((t - 70) * 1000)) { loopVideo(); return }
+                    val gap = 1000L / cam.vfps.coerceIn(8, 30)
+                    if (!d.next(Math.max(t - 70, lastRenderPts + gap - 8) * 1000)) { loopVideo(); return }
                     takeFrame(d)
                     pts = d.pts / 1000
                 } else {
@@ -580,6 +588,7 @@ class EditorActivity : AppCompatActivity() {
             }
             if (!playing) return
             renderFrameP()
+            lastRenderPts = pts
             posMs = pts
             val now = SystemClock.elapsedRealtime()
             if (now - lastUiMs > 100) {
@@ -595,13 +604,25 @@ class EditorActivity : AppCompatActivity() {
         }
     }
 
+    @Volatile private var lastRenderPts = -10000L
+    private var lastLoopAt = 0L
+
     /** Al terminar el video vuelve a empezar solo (bucle), sin parar. */
     private fun loopVideo() {
         if (!playing) return
-        audioStarted = false
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastLoopAt < 350) {
+            /* el decodificador no entrega cuadros: no dar vueltas en falso */
+            ui.post { stopPlay() }
+            return
+        }
+        lastLoopAt = now
+        /* el audio viejo ya no puede tocar el reloj */
+        synchronized(audioLock) { audioRun = false; audioStarted = false }
         wallBase = 0
-        wallT0 = SystemClock.elapsedRealtime()
+        wallT0 = now
         posMs = 0
+        lastRenderPts = -10000L
         try { seqDec?.seekTo(0) } catch (e: Throwable) { toRetriever() }
         ui.post { if (playing) startAudio(0, 0) }
         ph?.post(stepR)
@@ -680,6 +701,7 @@ class EditorActivity : AppCompatActivity() {
         wallT0 = SystemClock.elapsedRealtime()
         startAudio(from, 0)
         ph?.removeCallbacks(seekR)
+        lastRenderPts = -10000L
         ph?.post {
             try { seqDec?.seekTo(from * 1000) } catch (e: Throwable) { toRetriever() }
             stepR.run()
@@ -797,12 +819,10 @@ class EditorActivity : AppCompatActivity() {
     /** Foto: procesa con la cámara elegida; si llegan cambios mientras trabaja, repite al terminar. */
     private fun render() {
         if (isVideo) {
-            val changed = refreshAudioFx()
+            refreshAudioFx()
             if (!playing) {
                 ph?.removeCallbacks(rerenderR)
                 ph?.post(rerenderR)
-                /* en pausa: un fragmento corto del audio con la cámara nueva, para oír la diferencia al instante */
-                if (changed && (pcm?.size ?: 0) > 0) startAudio(posMs, 1400)
             }
             return
         }
@@ -896,7 +916,19 @@ class EditorActivity : AppCompatActivity() {
         val sp = speed
         exportExec.execute {
             val ex = VideoExporter(this, uri, c, fx, prefs, sp)
-            val r = ex.run({ p -> ui.post { pb.progress = (p * 1000).toInt(); pct.text = (p * 100).toInt().toString() + "%" } }, { cancel.get() })
+            val t0 = SystemClock.elapsedRealtime()
+            var lastP = 0L
+            val r = ex.run({ p ->
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastP > 250 || p >= 1f) {
+                    lastP = now
+                    val eta = if (p > .03f) ((now - t0) * (1f - p) / p / 1000f).toInt() else -1
+                    ui.post {
+                        pb.progress = (p * 1000).toInt()
+                        pct.text = (p * 100).toInt().toString() + "%" + (if (eta >= 0) "  ·  " + T.t("faltan ~", "~") + (if (eta >= 60) "${eta / 60} min ${eta % 60} s" else "$eta s") + T.t("", " left") else "")
+                    }
+                }
+            }, { cancel.get() })
             ui.post {
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 try { dlg.dismiss() } catch (e: Exception) { }

@@ -225,9 +225,11 @@ class CameraEngine(private val act: AppCompatActivity, private val prefs: Prefs)
     /* ------------------------------------------------------------------ */
     class PhotoResult(val uri: Uri?, val thumb: Bitmap?)
 
-    fun takePhoto(retry: Boolean = true, done: (PhotoResult) -> Unit) {
+    fun takePhoto(retry: Boolean = true, done0: (PhotoResult) -> Unit) {
         val cap = capture
-        if (cap == null) { main.post { done(PhotoResult(null, null)) }; return }
+        if (cap == null) { main.post { done0(PhotoResult(null, null)) }; return }
+        MediaSaver.begin()
+        val done: (PhotoResult) -> Unit = { r -> MediaSaver.end(); done0(r) }
         cap.flashMode = if (front) ImageCapture.FLASH_MODE_OFF else when (prefs.flash) {
             2 -> ImageCapture.FLASH_MODE_ON
             1 -> ImageCapture.FLASH_MODE_AUTO

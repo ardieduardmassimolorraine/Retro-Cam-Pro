@@ -24,10 +24,10 @@ class Sfx(ctx: Context) {
         ids["recOff"] = pool.load(ctx, R.raw.rec_off, 1)
     }
 
-    fun play(kind: String) {
+    fun play(kind: String, vol: Float = 1f) {
         val id = ids[kind] ?: return
         if (!loaded.contains(id)) return
-        pool.play(id, 1f, 1f, 1, 0, 1f)
+        pool.play(id, vol, vol, 1, 0, 1f)
     }
 
     fun release() { pool.release() }

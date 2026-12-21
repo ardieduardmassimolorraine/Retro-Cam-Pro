@@ -141,7 +141,8 @@ class Pipeline {
         val offY = eh / 2f
         val maxX = sw - 1
         val maxY = sh - 1
-        for (y in 0 until H) {
+        Par.rows(H) { y0, y1 ->
+        for (y in y0 until y1) {
             val vBase = (y + .5f - hy) * inv + offY
             for (x in 0 until W) {
                 var uBase = (x + .5f - hx) * inv + offX
@@ -170,6 +171,7 @@ class Pipeline {
                 }
                 out[y * W + x] = (255 shl 24) or ((ar shr 2) shl 16) or ((ag shr 2) shl 8) or (ab shr 2)
             }
+        }
         }
     }
 
@@ -292,20 +294,21 @@ class Pipeline {
         val interlace = emu.scan
         val ev = 2.0.pow((fx.ev / 2f).toDouble()).toFloat() * (if (fx.flashLive) 1.18f else 1f) * (if (useAe) aeM else 1f) * evtK
         val vigK = emu.vig * .8f
-        var vl: FloatArray? = null
-        if (vigK > 0f) {
-            if (vigKey != "${W}x$H") buildVig(W, H)
-            vl = vigLUT
-        }
+        if (vigK > 0f && vigKey != "${W}x$H") buildVig(W, H)
+        val vl: FloatArray? = if (vigK > 0f) vigLUT else null
         val leak = emu.leak
         val split = emu.split
         var lsum = 0f
         var lcnt = 0
+        val lock = Any()
         val off = rnd.nextInt(65535)
         val film = emu.film; val bw = emu.bw; val bleed = emu.bleed; val chromaS = emu.chroma; val fish = emu.fisheye
         val hasCopy = needCopy
 
-        for (y in 0 until H) {
+        Par.rows(H) { y0, y1 ->
+        var ls = 0f
+        var lc = 0
+        for (y in y0 until y1) {
             val rowEven = (y and 1) == 0
             for (x in 0 until W) {
                 val p = y * W + x
@@ -336,7 +339,7 @@ class Pipeline {
                     r = ((c shr 16) and 255).toFloat(); g = ((c shr 8) and 255).toFloat(); b = (c and 255).toFloat()
                 }
                 var l = .3f * r + .59f * g + .11f * b
-                if ((p and 7) == 0) { lsum += l; lcnt++ }
+                if ((p and 7) == 0) { ls += l; lc++ }
                 r = l + (r - l) * sat; g = l + (g - l) * sat; b = l + (b - l) * sat
                 if (bw) { r = l; g = l; b = l }
                 r = ((r * ev - 128f) * con + 128f) * t0 * gain
@@ -380,6 +383,8 @@ class Pipeline {
                 d[p] = (255 shl 24) or (cl(r) shl 16) or (cl(g) shl 8) or cl(b)
             }
         }
+        synchronized(lock) { lsum += ls; lcnt += lc }
+        }
 
         /* Exposición automática lenta */
         if (updateAe && lcnt > 0) {
@@ -396,7 +401,8 @@ class Pipeline {
             System.arraycopy(d, 0, sharpBuf, 0, n)
             val s = sharpBuf
             val sk = emu.sharp
-            for (y in 1 until H - 1) {
+            Par.rows(H) { y0, y1 ->
+            for (y in Math.max(1, y0) until Math.min(H - 1, y1)) {
                 for (x in 1 until W - 1) {
                     val i = y * W + x
                     val c = s[i]; val cl2 = s[i - 1]; val cr = s[i + 1]; val cu = s[i - W]; val cd = s[i + W]
@@ -407,13 +413,16 @@ class Pipeline {
                     d[i] = (255 shl 24) or (cl(rr) shl 16) or (cl(gg) shl 8) or cl(bb)
                 }
             }
+            }
         }
 
         /* Compresión por bloques: la luminancia se conserva y el color se promedia (YCbCr) */
         if (emu.blocky) {
             val B = emu.B
-            var by = 0
-            while (by < H) {
+            Par.rows((H + B - 1) / B) { b0, b1 ->
+            var by = b0 * B
+            val yEnd = min(H, b1 * B)
+            while (by < yEnd) {
                 var bx = 0
                 while (bx < W) {
                     val xe = min(W, bx + B); val ye = min(H, by + B)
@@ -436,11 +445,14 @@ class Pipeline {
                 }
                 by += B
             }
+            }
             if (emu.blk > 0f) {
                 val BL = 8
                 val k = emu.blk * Lvl.blk(fx.level)
-                by = 0
-                while (by < H) {
+                Par.rows((H + BL - 1) / BL) { b0, b1 ->
+                var by = b0 * BL
+                val yEnd = min(H, b1 * BL)
+                while (by < yEnd) {
                     var bx = 0
                     while (bx < W) {
                         val xe = min(W, bx + BL); val ye = min(H, by + BL)
@@ -460,17 +472,20 @@ class Pipeline {
                     }
                     by += BL
                 }
+                }
             }
         }
 
         /* Grano fino de luminancia */
         if (noiseAmp > 0f) {
-            for (p in 0 until n) {
+            Par.rows(H) { y0, y1 ->
+            for (p in y0 * W until y1 * W) {
                 val c = d[p]
                 val R = (c shr 16) and 255; val G = (c shr 8) and 255; val Bc = c and 255
                 val lm = .3f * R + .59f * G + .11f * Bc
                 val nz = nt[(off + p * 31) and 65535] * noiseAmp * (1f + (1f - lm / 255f) * .7f)
                 d[p] = (255 shl 24) or (cl(R + nz) shl 16) or (cl(G + nz) shl 8) or cl(Bc + nz)
+            }
             }
         }
 
@@ -515,7 +530,8 @@ class Pipeline {
             }
         }
         val alpha = min(1f, amount * 2.2f)
-        for (y in 0 until H) {
+        Par.rows(H) { y0, y1 ->
+        for (y in y0 until y1) {
             var sy = (y + .5f) / fy - .5f
             if (sy < 0f) sy = 0f
             val y0 = min(bh - 1, sy.toInt())
@@ -541,6 +557,7 @@ class Pipeline {
                 val scB = 255f - (255f - Bc) * (255f - sb) / 255f
                 d[y * W + x] = (255 shl 24) or (cl(R + (scR - R) * alpha) shl 16) or (cl(G + (scG - G) * alpha) shl 8) or cl(Bc + (scB - Bc) * alpha)
             }
+        }
         }
     }
 
@@ -647,5 +664,30 @@ class Pipeline {
             val c = px[i]
             px[i] = (255 shl 24) or (cl(((c shr 16) and 255) + nz) shl 16) or (cl(((c shr 8) and 255) + nz) shl 8) or cl((c and 255) + nz)
         }
+    }
+}
+
+
+/** Reparte filas de una imagen entre varios hilos (el teléfono tiene 8 núcleos). */
+object Par {
+    val n: Int = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 2))
+    private val pool = java.util.concurrent.Executors.newFixedThreadPool(Math.max(1, n - 1)) { r ->
+        Thread(r).also { it.isDaemon = true; it.priority = Thread.NORM_PRIORITY }
+    }
+
+    fun rows(h: Int, body: (Int, Int) -> Unit) {
+        if (n <= 1 || h < 8) { body(0, h); return }
+        val step = (h + n - 1) / n
+        val latch = java.util.concurrent.CountDownLatch(n - 1)
+        for (i in 1 until n) {
+            val y0 = i * step
+            val y1 = Math.min(h, y0 + step)
+            if (y0 >= h) { latch.countDown(); continue }
+            pool.execute {
+                try { body(y0, y1) } catch (e: Throwable) { } finally { latch.countDown() }
+            }
+        }
+        body(0, Math.min(h, step))
+        latch.await()
     }
 }

@@ -143,7 +143,7 @@ class VideoRecorder(
             try {
                 paint.isFilterBitmap = !cam.pix
                 cv.drawBitmap(bmp, null, dstRect, paint)
-                Stamp.draw(cv, w, h, cam, prefs)
+                Stamp.draw(cv, w, h, cam, prefs, false, true)
             } catch (e: Exception) {
             } finally {
                 try { s.unlockCanvasAndPost(cv) } catch (e: Exception) { }

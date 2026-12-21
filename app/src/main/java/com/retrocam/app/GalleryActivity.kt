@@ -38,6 +38,9 @@ class GalleryActivity : AppCompatActivity() {
     private lateinit var gridHost: SwipeLayout
     private lateinit var title: TextView
     private lateinit var empty: TextView
+    private lateinit var camBar: LinearLayout
+    private lateinit var camBarScroll: android.widget.HorizontalScrollView
+    private var camBarX = 0
     private lateinit var viewer: FrameLayout
     private lateinit var viewerBody: SwipeLayout
     private var curIdx = 0
@@ -134,6 +137,15 @@ class GalleryActivity : AppCompatActivity() {
         empty.visibility = View.GONE
         frame.addView(empty, FrameLayout.LayoutParams(MATCH, MATCH))
         col.addView(frame, lp(MATCH, 0).also { it.weight = 1f })
+
+        /* abajo: una cámara por chip (tocar otra vez para ver todas) */
+        camBar = hRow(this)
+        camBarScroll = hScroll(this, camBar)
+        camBarScroll.setPadding(dp(12), dp(8), dp(12), dp(10))
+        camBarScroll.clipToPadding = false
+        camBarScroll.setBackgroundColor(0xFF0B0B0E.toInt())
+        camBarScroll.setOnScrollChangeListener { _, x, _, _, _ -> camBarX = x }
+        col.addView(camBarScroll, lp(MATCH, WRAP))
         root.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
 
         /* visor a pantalla completa */
@@ -173,6 +185,8 @@ class GalleryActivity : AppCompatActivity() {
                 all = l
                 buildFilters()
                 applyFilter()
+                /* si todavía se guarda una foto, vuelve a mirar en un momento */
+                if (MediaSaver.inFlight > 0) ui.postDelayed({ if (!isDestroyed) reload() }, 700)
             }
         }
     }
@@ -199,6 +213,27 @@ class GalleryActivity : AppCompatActivity() {
         val ids = Cams.all.map { it.id }.filter { id -> items.any { it.camId == id } }
         camSections = listOf("") + ids
         if (!camSections.contains(camFilter)) camFilter = ""
+        camBar.removeAllViews()
+        for (id in ids) {
+            val c = Cams.byId(id)
+            val n = items.count { it.camId == id }
+            val ch = chip(this, (if (T.en) c.nameEn else c.name) + " · " + n, camFilter == id, c.sw) {
+                camFilter = if (camFilter == id) "" else id
+                buildFilters()
+                applyFilter()
+            }
+            ch.tag = id
+            camBar.addView(ch, lp(WRAP, WRAP, 0, 0, dp(7), 0))
+        }
+        camBarScroll.visibility = if (ids.isEmpty()) View.GONE else View.VISIBLE
+        camBarScroll.post {
+            var target = camBarX
+            if (camFilter.isNotEmpty()) for (i in 0 until camBar.childCount) {
+                val v = camBar.getChildAt(i)
+                if (v.tag == camFilter) { target = Math.max(0, v.left - dp(60)); break }
+            }
+            camBarScroll.scrollTo(target, 0)
+        }
     }
 
     /** Deslizar la cuadrícula a un lado cambia a la cámara siguiente / anterior. */

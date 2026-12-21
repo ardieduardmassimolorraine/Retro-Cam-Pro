@@ -50,7 +50,7 @@ class AdjustPanel(
 
         val rowP = hRow(ctx)
         for (p in BuiltinPresets.all) {
-            rowP.addView(chip(ctx, T.t(p.es, p.en), false) { apply(p.adj, p.ev) }, lp(WRAP, WRAP, 0, 0, ctx.dp(6), 0))
+            rowP.addView(chip(ctx, T.t(p.es, p.en), same(p.adj, p.ev)) { apply(p.adj, p.ev) }, lp(WRAP, WRAP, 0, 0, ctx.dp(6), 0))
         }
         root.addView(hScroll(ctx, rowP), lp(MATCH, WRAP, 0, ctx.dp(6), 0, ctx.dp(4)))
 
@@ -59,7 +59,7 @@ class AdjustPanel(
         val rowM = hRow(ctx)
         rowM.addView(chip(ctx, T.t("+ GUARDAR AJUSTE", "+ SAVE PRESET"), true) { askName() }, lp(WRAP, WRAP, 0, 0, ctx.dp(6), 0))
         for ((i, p) in mine.withIndex()) {
-            val c = chip(ctx, p.name, false) { apply(p.adj, p.ev) }
+            val c = chip(ctx, p.name, same(p.adj, p.ev)) { apply(p.adj, p.ev) }
             c.setOnLongClickListener {
                 AlertDialog.Builder(ctx)
                     .setMessage(T.t("¿Borrar \"${p.name}\"?", "Delete \"${p.name}\"?"))
@@ -92,6 +92,12 @@ class AdjustPanel(
         root.addView(slider(ctx, T.t("SATURACIÓN", "SATURATION"), 0f, 2f, .05f, a.s, { String.format("%.2f", it) }) { a.s = it; persist() })
         root.addView(slider(ctx, T.t("TEMPERATURA", "TEMPERATURE"), -1f, 1f, .05f, a.t, { String.format("%+.2f", it) }) { a.t = it; persist() })
         root.addView(slider(ctx, T.t("SOMBRAS", "SHADOWS"), -1f, 1f, .05f, a.sh, { String.format("%+.2f", it) }) { a.sh = it; persist() })
+    }
+
+    private fun same(a: Adj, ev: Float): Boolean {
+        val c = fx.adj
+        return Math.abs(a.b - c.b) < .005f && Math.abs(a.c - c.c) < .005f && Math.abs(a.s - c.s) < .005f &&
+            Math.abs(a.t - c.t) < .005f && Math.abs(a.sh - c.sh) < .005f && Math.abs(ev - fx.ev) < .005f
     }
 
     private fun askName() {

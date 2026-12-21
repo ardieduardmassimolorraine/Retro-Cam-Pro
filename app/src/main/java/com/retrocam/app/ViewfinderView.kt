@@ -22,9 +22,8 @@ class ViewfinderView(ctx: Context) : View(ctx) {
     @Volatile var devAngle = 0
     var pix = false
     var grid = false
-    var stampText: String? = null
-    var stampColor = Color.WHITE
-    var stampShadow = Color.BLACK
+    var stampCam: Cam? = null
+    var stampPrefs: Prefs? = null
     var recording = false
     var hudTL: String? = null
     var hudBL: String? = null
@@ -120,14 +119,14 @@ class ViewfinderView(ctx: Context) : View(ctx) {
         }
         txt.clearShadowLayer()
         txt.letterSpacing = 0f
-        val st = stampText
-        if (st != null) {
-            txt.textSize = Math.max(12f, w * .042f)
-            txt.textAlign = Paint.Align.RIGHT
-            txt.color = stampShadow
-            c.drawText(st, dst.right - 12f + 1.5f, dst.bottom - 10f + 1.5f, txt)
-            txt.color = stampColor
-            c.drawText(st, dst.right - 12f, dst.bottom - 10f, txt)
+        val sc = stampCam
+        val sp = stampPrefs
+        if (sc != null && sp != null) {
+            c.save()
+            c.translate(dst.left, dst.top)
+            c.clipRect(0f, 0f, dst.width(), dst.height())
+            Stamp.draw(c, dst.width().toInt(), dst.height().toInt(), sc, sp, false, recording)
+            c.restore()
         }
         if (recording) c.drawCircle(dst.left + 22f, dst.top + 22f, 7f, dot)
         c.restore()

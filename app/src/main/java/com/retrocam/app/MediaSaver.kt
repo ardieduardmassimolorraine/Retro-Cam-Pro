@@ -20,6 +20,11 @@ import java.util.Locale
 object MediaSaver {
     const val FOLDER = "RetroCam"
 
+    /** Fotos que todavía se están procesando/guardando (la galería espera por ellas). */
+    @Volatile var inFlight = 0
+    @Synchronized fun begin() { inFlight++ }
+    @Synchronized fun end() { if (inFlight > 0) inFlight-- }
+
     fun stamp(): String = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
 
     class VideoOut(val uri: Uri?, val file: File?, val pfd: ParcelFileDescriptor?, val name: String)
@@ -108,7 +113,8 @@ object MediaSaver {
     private fun query(ctx: Context, base: Uri, video: Boolean, out: MutableList<Item>) {
         val proj = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.DATE_ADDED)
         try {
-            ctx.contentResolver.query(base, proj, MediaStore.MediaColumns.DISPLAY_NAME + " LIKE ?", arrayOf("RC_%"), null)?.use { c ->
+            val sel = MediaStore.MediaColumns.DISPLAY_NAME + " LIKE ?" + (if (Build.VERSION.SDK_INT >= 29) " AND " + MediaStore.MediaColumns.IS_PENDING + " = 0" else "")
+            ctx.contentResolver.query(base, proj, sel, arrayOf("RC_%"), null)?.use { c ->
                 while (c.moveToNext()) {
                     val id = c.getLong(0)
                     val name = c.getString(1) ?: ""

@@ -596,7 +596,7 @@ object Cams {
             split=floatArrayOf(2.0f, 0.0f, -2.0f, 6.0f, 3.0f, -5.0f), yr=2012,
             blocky=false, B=4, blk=0.0f,
             dust=false, events=null, glitch=false, flashfx=0.0f, gb=false, pix=false,
-            audio=AudioProfile(110.0f, 6500.0f, 22050, 14, 0.7f, true, 0.0006f, 0.006f, 0.0f))
+            audio=AudioProfile(90.0f, 9000.0f, 32000, 15, 0.5f, true, 0.0004f, 0.004f, 0.0f))
     )
     val all: List<Cam> = base.sortedBy { c -> CATS.indexOfFirst { it.first == c.cat } }
     fun byId(id: String?): Cam = all.firstOrNull { it.id == id } ?: base[0]
