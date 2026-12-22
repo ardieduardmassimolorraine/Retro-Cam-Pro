@@ -39,6 +39,7 @@ class EditorActivity : AppCompatActivity() {
 
     private lateinit var prefs: Prefs
     private lateinit var preview: ImageView
+    private lateinit var stampView: StampOverlay
     private lateinit var camRow: LinearLayout
     private lateinit var status: TextView
     private lateinit var panel: LinearLayout
@@ -145,6 +146,8 @@ class EditorActivity : AppCompatActivity() {
         preview.setBackgroundColor(Color.BLACK)
         preview.scaleType = ImageView.ScaleType.FIT_CENTER
         frame.addView(preview, FrameLayout.LayoutParams(MATCH, MATCH))
+        stampView = StampOverlay(this, preview, prefs)
+        frame.addView(stampView, FrameLayout.LayoutParams(MATCH, MATCH))
         status = label(this, T.t("Importa una foto o un video con el botón de arriba", "Import a photo or a video with the button above"), 14f, C_DIM)
         status.gravity = Gravity.CENTER
         status.setPadding(dp(30), 0, dp(30), 0)
@@ -219,7 +222,8 @@ class EditorActivity : AppCompatActivity() {
         tabRow.addView(chip(this, T.t("CÁMARAS", "CAMERAS"), tab == "cams", acc) { tab = "cams"; buildTabs(); buildPanel() }, lp(WRAP, WRAP, 0, 0, dp(6), 0))
         tabRow.addView(chip(this, T.t("DEGRADACIÓN", "DEGRADATION"), tab == "lvl", acc) { tab = "lvl"; buildTabs(); buildPanel() }, lp(WRAP, WRAP, 0, 0, dp(6), 0))
         if (isVideo) tabRow.addView(chip(this, T.t("VELOCIDAD", "SPEED"), tab == "spd", acc) { tab = "spd"; buildTabs(); buildPanel() }, lp(WRAP, WRAP, 0, 0, dp(6), 0))
-        tabRow.addView(chip(this, T.t("AJUSTES", "ADJUST"), tab == "adj", acc) { tab = "adj"; buildTabs(); buildPanel() })
+        tabRow.addView(chip(this, T.t("AJUSTES", "ADJUST"), tab == "adj", acc) { tab = "adj"; buildTabs(); buildPanel() }, lp(WRAP, WRAP, 0, 0, dp(6), 0))
+        tabRow.addView(chip(this, T.t("FECHA", "DATE"), tab == "date", acc) { tab = "date"; buildTabs(); buildPanel() })
         saveBtn.background = roundBg(acc, 100, this, acc, 1)
     }
 
@@ -337,6 +341,10 @@ class EditorActivity : AppCompatActivity() {
                     }, lp(0, WRAP, 0, 0, dp(6), 0).also { it.weight = 1f })
                 }
                 col.addView(sp, lp(MATCH, WRAP))
+            }
+            "date" -> {
+                val col = scrollColumn()
+                col.addView(StampPanel.build(this, prefs) { stampView.cam = cam; stampView.enabled = !origMode; stampView.invalidate() }, lp(MATCH, WRAP))
             }
             "adj" -> {
                 val col = scrollColumn()
@@ -827,6 +835,8 @@ class EditorActivity : AppCompatActivity() {
 
     /** Foto: procesa con la cámara elegida; si llegan cambios mientras trabaja, repite al terminar. */
     private fun render() {
+        stampView.cam = cam; stampView.enabled = !origMode
+        stampView.post { stampView.invalidate() }
         if (isVideo) {
             refreshAudioFx()
             if (!playing) {

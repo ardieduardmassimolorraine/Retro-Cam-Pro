@@ -121,7 +121,7 @@ class AdjustPanel(
 }
 
 /** Hoja inferior con fondo redondeado que contiene cualquier vista. */
-fun showSheet(ctx: Context, content: android.view.View, heightFraction: Float = 0f): Dialog {
+fun showSheet(ctx: Context, content: android.view.View, heightFraction: Float = 0f, dim: Float = .45f): Dialog {
     val d = Dialog(ctx)
     d.requestWindowFeature(Window.FEATURE_NO_TITLE)
     val sv = ScrollView(ctx)
@@ -133,7 +133,8 @@ fun showSheet(ctx: Context, content: android.view.View, heightFraction: Float = 
         w.setGravity(Gravity.BOTTOM)
         val h = if (heightFraction > 0f) (ctx.resources.displayMetrics.heightPixels * heightFraction).toInt() else WindowManager.LayoutParams.WRAP_CONTENT
         w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, h)
-        w.setDimAmount(.45f)
+        w.setDimAmount(dim)
+        if (dim <= 0f) w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
     }
     d.show()
     return d

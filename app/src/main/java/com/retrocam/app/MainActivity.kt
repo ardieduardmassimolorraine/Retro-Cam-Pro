@@ -109,10 +109,13 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
             ui.postDelayed(this, 1000)
         }
     }
+    /** Si hay fecha o marca de agua impresas, el texto de pantalla de la cámara se oculta (no se amontonan). */
+    private fun extraText() = prefs.dateStamp || prefs.watermark.isNotEmpty()
+
     private val clockTick = object : Runnable {
         override fun run() {
             val c = Calendar.getInstance()
-            vf.hudClock = if (prefs.osd) clockStr() else null
+            vf.hudClock = if (prefs.osd && !extraText()) clockStr() else null
             vf.postInvalidate()
             ui.postDelayed(this, 15000)
         }
@@ -158,7 +161,6 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         if (MediaSaver.inFlight <= 0) { startActivity(i); return }
         if (openPending) return
         openPending = true
-        Toast.makeText(this, T.t("Guardando…", "Saving…"), Toast.LENGTH_SHORT).show()
         val t0 = System.currentTimeMillis()
         val chk = object : Runnable {
             override fun run() {
@@ -866,7 +868,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         qsSub.text = (if (T.en) c.tagEn else c.tag)
         grab.background = roundBg(acc, 3, this)
         refreshGlow()
-        val on = prefs.osd
+        val on = prefs.osd && !extraText()
         vf.hudTL = if (on) c.hud + "\n" + c.iso else null
         vf.hudBL = if (on) c.osd else null
         vf.hudClock = if (on) clockStr() else null
@@ -999,7 +1001,8 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
     }
 
     /** Sección plegable de los ajustes (toca el título para abrir o cerrar). */
-    private fun section(box: LinearLayout, title: String, open: Boolean): LinearLayout {
+    private fun section(box: LinearLayout, title: String, open0: Boolean): LinearLayout {
+        val open = open0 || title in prefs.openSecs
         val hdr = hRow(this)
         val tv = label(this, title, 12f, C_TEXT, true)
         tv.letterSpacing = .1f
@@ -1017,6 +1020,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
             val o = body.visibility != View.VISIBLE
             body.visibility = if (o) View.VISIBLE else View.GONE
             arrow.text = if (o) "▾" else "▸"
+            prefs.openSecs = if (o) prefs.openSecs + title else prefs.openSecs - title
         }
         return body
     }
@@ -1028,6 +1032,8 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         content.layoutParams = lpp
         return content
     }
+
+    private var setDlg: android.app.Dialog? = null
 
     private fun openSettings() {
         val box = LinearLayout(this)
@@ -1041,8 +1047,8 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         /* lo esencial, siempre a la vista */
         val lang = hRow(this)
         lang.addView(label(this, T.t("Idioma de la app", "App language"), 14.5f), lp(0, WRAP).also { it.weight = 1f })
-        lang.addView(chip(this, "ES", prefs.lang == "es") { changeLang("es") }, lp(WRAP, WRAP, 0, 0, dp(6), 0))
-        lang.addView(chip(this, "EN", prefs.lang == "en") { changeLang("en") })
+        lang.addView(chip(this, "ES", prefs.lang == "es", 0xFFC9D1DE.toInt()) { changeLang("es") }, lp(WRAP, WRAP, 0, 0, dp(6), 0))
+        lang.addView(chip(this, "EN", prefs.lang == "en", 0xFFC9D1DE.toInt()) { changeLang("en") })
         box.addView(row(lang), lp(MATCH, WRAP, 0, dp(14), 0, dp(8)))
 
         val lv = hRow(this)
@@ -1050,7 +1056,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         val names = listOf(T.t("SUAVE", "SOFT"), T.t("MEDIO", "MEDIUM"), T.t("FUERTE", "STRONG"))
         val lvChips = ArrayList<TextView>()
         for (i in 1..3) {
-            val c = chip(this, names[i - 1], engine.fx.level == i) { }
+            val c = chip(this, names[i - 1], engine.fx.level == i, 0xFFC9D1DE.toInt()) { }
             lvChips.add(c)
             lv.addView(c, lp(WRAP, WRAP, dp(4), 0, 0, 0))
         }
@@ -1069,33 +1075,14 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         val sErr = section(box, T.t("ERRORES DE VIDEO ANTIGUO", "OLD VIDEO GLITCHES"), false)
         sErr.addView(row(ErrorsPanel.build(this, prefs, engine.fx, engine.cam.sw) { }))
 
-        val sDate = section(box, T.t("FECHA Y MARCA DE AGUA", "DATE AND WATERMARK"), false)
-        sDate.addView(row(switchRow(T.t("Imprimir fecha y hora en fotos y videos", "Print date and time on photos and videos"), prefs.dateStamp) { prefs.dateStamp = it; applyCam(engine.cam, false) }))
-        sDate.addView(row(choiceRow(T.t("Qué imprimir", "What to print"), intArrayOf(0, 1, 2), { listOf(T.t("FECHA", "DATE"), T.t("FECHA Y HORA", "DATE + TIME"), T.t("HORA", "TIME"))[it] }, prefs.stampContent) { prefs.stampContent = it; applyCam(engine.cam, false) }))
-        sDate.addView(row(choiceRow(T.t("Estilo del sello", "Stamp style"), intArrayOf(0, 1, 2, 3, 4, 5), { listOf("AUTO", T.t("ROLLO", "FILM"), "VHS", "REC", "LCD", T.t("LIMPIO", "CLEAN"))[it] }, prefs.stampStyle) { prefs.stampStyle = it; applyCam(engine.cam, false) }))
-        sDate.addView(row(choiceRow(T.t("Formato de fecha", "Date format"), intArrayOf(0, 1, 2, 3, 4), { listOf("D M A", "A M D", T.t("MES", "MON"), "D/M/A", "A.M.D")[it] }, prefs.stampFmt) { prefs.stampFmt = it; applyCam(engine.cam, false) }))
-        sDate.addView(row(choiceRow(T.t("Posición de la fecha", "Date position"), intArrayOf(0, 1, 2, 3), { listOf("↘", "↙", "↗", "↖")[it] }, prefs.stampPos) { prefs.stampPos = it; applyCam(engine.cam, false) }))
-        sDate.addView(row(choiceRow(T.t("Tamaño del sello", "Stamp size"), intArrayOf(0, 1, 2), { listOf(T.t("PEQUEÑO", "SMALL"), T.t("NORMAL", "NORMAL"), T.t("GRANDE", "LARGE"))[it] }, prefs.stampSize) { prefs.stampSize = it; applyCam(engine.cam, false) }))
-        sDate.addView(row(switchRow(T.t("Año de época de la cámara (ej. 2004)", "Camera-era year (e.g. 2004)"), prefs.eraDate) { prefs.eraDate = it; applyCam(engine.cam, false) }))
-
-        val wm = LinearLayout(this)
-        wm.orientation = LinearLayout.VERTICAL
-        wm.addView(label(this, T.t("Marca de agua (texto)", "Watermark (text)"), 14.5f))
-        val et = EditText(this)
-        et.setText(prefs.watermark)
-        et.setSingleLine(true)
-        et.setTextColor(C_TEXT)
-        et.setHintTextColor(C_DIM)
-        et.hint = T.t("vacío = sin marca", "empty = none")
-        et.addTextChangedListener(object : android.text.TextWatcher {
-            override fun afterTextChanged(s: android.text.Editable?) { prefs.watermark = s?.toString() ?: ""; applyCam(engine.cam, false) }
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-        })
-        wm.addView(et, lp(MATCH, WRAP))
-        sDate.addView(row(wm))
-        sDate.addView(row(choiceRow(T.t("Dónde va la marca", "Watermark position"), intArrayOf(0, 1), { listOf(T.t("ABAJO", "BOTTOM"), T.t("CENTRO", "CENTER"))[it] }, prefs.wmPos) { prefs.wmPos = it; applyCam(engine.cam, false) }))
-        sDate.addView(row(choiceRow(T.t("Diseño (en el centro)", "Design (centered)"), intArrayOf(0, 1, 2, 3), { listOf(T.t("CLÁSICO", "CLASSIC"), T.t("ELEGANTE", "ELEGANT"), T.t("NEÓN", "NEON"), "VHS")[it] }, prefs.wmStyle) { prefs.wmStyle = it; applyCam(engine.cam, false) }))
+        val dateRow = hRow(this)
+        dateRow.addView(label(this, T.t("Fecha y marca de agua", "Date and watermark"), 14.5f), lp(0, WRAP).also { it.weight = 1f })
+        dateRow.addView(label(this, "›", 20f, C_DIM))
+        dateRow.setOnClickListener {
+            setDlg?.dismiss()
+            showSheet(this, StampPanel.build(this, prefs) { applyCam(engine.cam, false) }, .5f, 0f)
+        }
+        box.addView(row(dateRow), lp(MATCH, WRAP, 0, dp(6), 0, dp(8)))
 
         val sScr = section(box, T.t("PANTALLA Y SONIDO", "SCREEN AND SOUND"), false)
         sScr.addView(row(switchRow(T.t("Sonido del obturador", "Shutter sound"), prefs.sound) { prefs.sound = it; refreshTop() }))
@@ -1109,16 +1096,16 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         sOut.addView(row(switchRow(T.t("Más ruido", "Extra noise"), prefs.extraNoise) { prefs.extraNoise = it; engine.fx.extraNoise = it }))
         val fmt = hRow(this)
         fmt.addView(label(this, T.t("Formato de foto", "Photo format"), 14.5f), lp(0, WRAP).also { it.weight = 1f })
-        val jpg = chip(this, "JPG", !prefs.png) { }
-        val png = chip(this, "PNG", prefs.png) { }
+        val jpg = chip(this, "JPG", !prefs.png, 0xFFC9D1DE.toInt()) { }
+        val png = chip(this, "PNG", prefs.png, 0xFFC9D1DE.toInt()) { }
         jpg.setOnClickListener { prefs.png = false; paintChip(jpg, true); paintChip(png, false) }
         png.setOnClickListener { prefs.png = true; paintChip(jpg, false); paintChip(png, true) }
         fmt.addView(jpg, lp(WRAP, WRAP, 0, 0, dp(6), 0))
         fmt.addView(png)
         sOut.addView(row(fmt))
 
-        box.addView(label(this, "RetroCam v12 · ATLAS", 11f, C_DIM), lp(WRAP, WRAP, 0, dp(14), 0, 0))
-        showSheet(this, box, .88f)
+        box.addView(label(this, "RetroCam v12 · Atlas Company", 11f, C_DIM), lp(WRAP, WRAP, 0, dp(14), 0, 0))
+        setDlg = showSheet(this, box, .88f)
     }
 
     /** Título + fila de opciones (una sola elección). */
@@ -1129,7 +1116,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         val r = hRow(this)
         val chips = ArrayList<TextView>()
         for (v in values) {
-            val c = chip(this, fmtv(v), v == current) { }
+            val c = chip(this, fmtv(v), v == current, 0xFFC9D1DE.toInt()) { }
             chips.add(c)
             r.addView(c, lp(0, WRAP, 0, 0, dp(5), 0).also { it.weight = 1f })
         }
@@ -1147,7 +1134,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
     }
 
     private fun paintChip(c: TextView, sel: Boolean) {
-        c.background = if (sel) roundBg(C_TEXT, 100, this, C_TEXT, 1) else roundBg(C_GLASS, 100, this, C_LINE, 1)
+        c.background = if (sel) roundBg(0xFFC9D1DE.toInt(), 100, this, 0xFFC9D1DE.toInt(), 1) else roundBg(C_GLASS, 100, this, C_LINE, 1)
         c.setTextColor(if (sel) 0xFF0B0B0E.toInt() else C_DIM)
     }
 
@@ -1156,7 +1143,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         r.addView(label(this, text, 14.5f), lp(0, WRAP).also { it.weight = 1f })
         val s = SwitchCompat(this)
         s.isChecked = value
-        val acc = engine.cam.sw
+        val acc = 0xFFC9D1DE.toInt()
         s.thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(acc, 0xFFCCCCCC.toInt()))
         s.trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf((acc and 0x00FFFFFF) or 0x66000000, 0x33FFFFFF))
         s.setOnCheckedChangeListener { _, b -> onChange(b) }
@@ -1210,10 +1197,11 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
     private fun takePhotos() {
         val n = if (prefs.burst > 1) prefs.burst else 1
         if (n == 1) { takePhoto(null); return }
+        MediaSaver.begin()
         counting = true
         var i = 0
         fun next() {
-            if (i >= n) { counting = false; countTxt.visibility = View.GONE; return }
+            if (i >= n) { counting = false; countTxt.visibility = View.GONE; MediaSaver.end(); return }
             i++
             countTxt.visibility = View.VISIBLE
             countTxt.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 54f)
@@ -1223,7 +1211,10 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         next()
     }
 
-    private fun takePhoto(after: (() -> Unit)?) {
+    private fun takePhoto(after0: (() -> Unit)?) {
+        /* cuenta como "guardando" desde que tocas el disparador (así la galería espera aunque abras al instante) */
+        MediaSaver.begin()
+        val after: () -> Unit = { MediaSaver.end(); after0?.invoke() }
         val screenFlash = engine.front && prefs.flash == 2
         if (screenFlash) {
             whiteFlash.visibility = View.VISIBLE

@@ -1,6 +1,9 @@
 package com.retrocam.app
 
 import android.graphics.Canvas
+import android.graphics.Bitmap
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -150,14 +153,14 @@ object Stamp {
     }
 
     /** Marca de agua centrada con diseño. */
-    private fun centerMark(cv: Canvas, w: Int, h: Int, text: String, style: Int) {
+    private fun centerMark(cv: Canvas, w: Int, h: Int, text: String, style: Int, kk: Float) {
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         val cx = w / 2f; val cy = h / 2f
         when (style) {
             1 -> { /* ELEGANTE: texto espaciado entre dos filetes con rombos */
                 p.typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
-                p.textSize = Math.max(16f, w * .062f)
-                p.letterSpacing = .28f
+                p.textSize = Math.max(16f, w * .04f * kk)
+                p.letterSpacing = .22f
                 p.textAlign = Paint.Align.CENTER
                 p.setShadowLayer(p.textSize * .12f, 0f, 1f, 0xAA000000.toInt())
                 p.color = 0xF2FFFFFF.toInt()
@@ -177,7 +180,7 @@ object Stamp {
             }
             2 -> { /* NEÓN: tubo rosa con brillo */
                 p.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-                p.textSize = Math.max(16f, w * .075f)
+                p.textSize = Math.max(14f, w * .046f * kk)
                 p.letterSpacing = .08f
                 p.textAlign = Paint.Align.CENTER
                 val y = cy + p.textSize * .33f
@@ -195,7 +198,7 @@ object Stamp {
             }
             3 -> { /* TÍTULO VHS: grande, blanco con contorno y sombra azul/roja desplazada */
                 p.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                p.textSize = Math.max(18f, w * .09f)
+                p.textSize = Math.max(15f, w * .056f * kk)
                 p.letterSpacing = .05f
                 val y = cy + p.textSize * .33f
                 val o = Math.max(1.5f, w * .004f)
@@ -206,7 +209,7 @@ object Stamp {
             }
             else -> { /* CLÁSICO */
                 p.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-                p.textSize = Math.max(16f, w * .06f)
+                p.textSize = Math.max(14f, w * .038f * kk)
                 p.textAlign = Paint.Align.CENTER
                 p.setShadowLayer(p.textSize * .15f, 0f, 2f, 0xCC000000.toInt())
                 p.color = 0xE6FFFFFF.toInt()
@@ -228,12 +231,46 @@ object Stamp {
         for (i in 0 until 3) cv.drawRect(body.left + hgt * .2f + i * seg, top + hgt * .22f, body.left + hgt * .2f + i * seg + seg * .78f, top + hgt * .78f, p)
     }
 
+    private val cache = ThreadLocal<Bitmap?>()
+    private val blit = ThreadLocal<Paint?>()
+
+    /**
+     * Dibuja el sello. Los textos se dibujan en una cuadrícula pequeña (la resolución de esa cámara) y se amplían
+     * con suavizado y un fantasma de color: así se degradan como la imagen, no quedan "pegados" encima.
+     */
     fun draw(cv: Canvas, w: Int, h: Int, cam: Cam, prefs: Prefs, forceDate: Boolean = false, video: Boolean = false) {
+        if (prefs.watermark.isEmpty() && !(prefs.dateStamp || forceDate)) return
+        val st = styleOf(cam, prefs)
+        val lw = when (st) { 2 -> 320; 3 -> 384; 4 -> 448; 1 -> Math.min(w, Math.max(420, cam.w)); else -> w }
+        if (lw >= w || w < 64 || h < 64) { inner(cv, w, h, cam, prefs, forceDate, video); return }
+        val lh = Math.max(16, Math.round(h.toFloat() * lw / w))
+        var bm = cache.get()
+        if (bm == null || bm.width != lw || bm.height != lh) {
+            bm = Bitmap.createBitmap(lw, lh, Bitmap.Config.ARGB_8888)
+            cache.set(bm)
+        }
+        bm.eraseColor(0)
+        inner(Canvas(bm!!), lw, lh, cam, prefs, forceDate, video)
+        var bp = blit.get()
+        if (bp == null) { bp = Paint(Paint.FILTER_BITMAP_FLAG); blit.set(bp) }
+        val dst = android.graphics.RectF(0f, 0f, w.toFloat(), h.toFloat())
+        if (st == 2 || st == 3) {
+            val o = w * .004f
+            bp.colorFilter = PorterDuffColorFilter(0x66FF3A48, PorterDuff.Mode.SRC_IN)
+            cv.save(); cv.translate(-o, 0f); cv.drawBitmap(bm, null, dst, bp); cv.restore()
+            bp.colorFilter = PorterDuffColorFilter(0x5A38D0FF, PorterDuff.Mode.SRC_IN)
+            cv.save(); cv.translate(o, 0f); cv.drawBitmap(bm, null, dst, bp); cv.restore()
+            bp.colorFilter = null
+        }
+        cv.drawBitmap(bm, null, dst, bp)
+    }
+
+    private fun inner(cv: Canvas, w: Int, h: Int, cam: Cam, prefs: Prefs, forceDate: Boolean, video: Boolean) {
         val wm = prefs.watermark
         val showDate = prefs.dateStamp || forceDate
         if (wm.isEmpty() && !showDate) return
         val st = styleOf(cam, prefs)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val p = Paint(if (st == 2) 0 else Paint.ANTI_ALIAS_FLAG)
         p.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         val k = when (prefs.stampSize) { 0 -> .034f; 2 -> .054f; else -> .042f }
         val size = Math.max(13f, w * k)
@@ -307,21 +344,21 @@ object Stamp {
         /* adornos de la pantalla de la videograbadora / videocámara, en el borde contrario a la fecha */
         val decorTop = !(showDate && prefs.stampPos >= 2)
         val dy = if (decorTop) m + size else h - m
-        if (st == 2) {
+        if (st == 2 && wm.isEmpty()) {
             p.textSize = size * 1.1f
             p.letterSpacing = .06f
             put("PLAY ▶", m, dy, Paint.Align.LEFT)
             put("SP", w - m, dy, Paint.Align.RIGHT)
             p.letterSpacing = 0f
         }
-        if (st == 3 && video) {
+        if (st == 3 && video && wm.isEmpty()) {
             p.textSize = size
             put("● REC", m, dy, Paint.Align.LEFT, 0xFFFF3B30.toInt())
             battery(cv, p, w - m, dy - size * .85f, size * .85f, 0xFFFFFFFF.toInt())
         }
         if (wm.isNotEmpty()) {
             if (prefs.wmPos == 1) {
-                centerMark(cv, w, h, wm, prefs.wmStyle)
+                centerMark(cv, w, h, wm, prefs.wmStyle, when (prefs.stampSize) { 0 -> .8f; 2 -> 1.3f; else -> 1f })
             } else {
                 p.textSize = Math.max(13f, w * .034f)
                 val onLeft = !(showDate && !dateAlignRight)

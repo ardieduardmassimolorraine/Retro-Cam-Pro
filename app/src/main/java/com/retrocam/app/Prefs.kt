@@ -83,6 +83,11 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("origAudio", false)
         set(v) { sp.edit().putBoolean("origAudio", v).apply() }
 
+    /** Secciones de Ajustes que el usuario dejó abiertas. */
+    var openSecs: Set<String>
+        get() = sp.getStringSet("openSecs", emptySet()) ?: emptySet()
+        set(v) { sp.edit().putStringSet("openSecs", HashSet(v)).apply() }
+
     var realSize: Boolean
         get() = sp.getBoolean("realSize", false)
         set(v) { sp.edit().putBoolean("realSize", v).apply() }
@@ -196,7 +201,7 @@ object BuiltinPresets {
 
 val CATS = listOf(
     "all" to ("TODAS" to "ALL"), "foto" to ("FOTO" to "PHOTO"), "video" to ("VIDEO" to "VIDEO"),
-    "old" to ("ANTIGUAS" to "VINTAGE"), "found" to ("ENCONTRADAS" to "FOUND"), "cel" to ("CELULAR" to "PHONE"),
+    "cel" to ("CELULAR" to "PHONE"), "old" to ("ANTIGUAS" to "VINTAGE"), "found" to ("ENCONTRADAS" to "FOUND"),
     "film" to ("PELÍCULA" to "FILM"), "terror" to ("TERROR" to "HORROR"), "fav" to ("FAVORITAS" to "FAVORITES")
 )
 
