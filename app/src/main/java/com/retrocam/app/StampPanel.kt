@@ -95,11 +95,11 @@ object StampPanel {
 /** Capa que dibuja el sello sobre la imagen que muestra el editor (vista previa en vivo). */
 class StampOverlay(ctx: Context, private val target: android.widget.ImageView, private val prefs: Prefs) : android.view.View(ctx) {
     var cam: Cam? = null
-    var enabled = true
+    var show = true
 
     override fun onDraw(c: android.graphics.Canvas) {
         val cm = cam ?: return
-        if (!enabled || !(prefs.dateStamp || prefs.watermark.isNotEmpty())) return
+        if (!show || !(prefs.dateStamp || prefs.watermark.isNotEmpty())) return
         val dr = target.drawable ?: return
         val iw = dr.intrinsicWidth; val ih = dr.intrinsicHeight
         if (iw <= 0 || ih <= 0 || width <= 0 || height <= 0) return

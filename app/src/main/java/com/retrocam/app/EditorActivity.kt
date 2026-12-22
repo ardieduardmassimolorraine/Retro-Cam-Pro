@@ -344,7 +344,7 @@ class EditorActivity : AppCompatActivity() {
             }
             "date" -> {
                 val col = scrollColumn()
-                col.addView(StampPanel.build(this, prefs) { stampView.cam = cam; stampView.enabled = !origMode; stampView.invalidate() }, lp(MATCH, WRAP))
+                col.addView(StampPanel.build(this, prefs) { stampView.cam = cam; stampView.show = !origMode; stampView.invalidate() }, lp(MATCH, WRAP))
             }
             "adj" -> {
                 val col = scrollColumn()
@@ -835,7 +835,7 @@ class EditorActivity : AppCompatActivity() {
 
     /** Foto: procesa con la cámara elegida; si llegan cambios mientras trabaja, repite al terminar. */
     private fun render() {
-        stampView.cam = cam; stampView.enabled = !origMode
+        stampView.cam = cam; stampView.show = !origMode
         stampView.post { stampView.invalidate() }
         if (isVideo) {
             refreshAudioFx()
