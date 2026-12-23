@@ -11,15 +11,27 @@ android {
         applicationId = "com.retrocam.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 16
+        versionCode = 17
         versionName = "12"
     }
 
+    // Clave fija: así cada versión nueva se instala encima de la anterior como una actualización normal
+    signingConfigs {
+        create("retro") {
+            storeFile = file("retrocam.keystore")
+            storePassword = "retrocam12"
+            keyAlias = "retrocam"
+            keyPassword = "retrocam12"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("retro")
+        }
         release {
             isMinifyEnabled = false
-            // Firmado con la clave de depuración para que el APK release se pueda instalar directo
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("retro")
         }
     }
     compileOptions {

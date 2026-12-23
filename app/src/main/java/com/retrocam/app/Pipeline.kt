@@ -277,34 +277,70 @@ class Pipeline {
      * Señal de VHS de verdad: la luminancia conserva el detalle con halos (realce de bordes), y el color
      * tiene poco ancho de banda: se difumina en horizontal y llega un poco retrasado.
      */
+    private var vhsT = 0
+
+    private fun hsh(a: Int, b: Int, c: Int): Int {
+        var h = a * 73856093 xor b * 19349663 xor c * 83492791
+        h = h xor (h ushr 13); h *= 1274126177; h = h xor (h ushr 16)
+        return h and 0x7fffffff
+    }
+
     private fun vhsPass(d: IntArray, W: Int, H: Int) {
-        val k = Math.max(3, W / 36)
-        val shift = Math.max(1, W / 140)
+        val t = vhsT++
+        val sc = W / 300f
+        val k = Math.max(3, W / 30)
+        val shift = Math.max(2, W / 80)
+        val headY = (H * .935f).toInt()
+        val src = d.copyOf(W * H)
         Par.rows(H) { y0, y1 ->
             val yy = FloatArray(W); val uu = FloatArray(W); val vv = FloatArray(W)
             val py = FloatArray(W + 1); val pu = FloatArray(W + 1); val pv = FloatArray(W + 1)
             val ys = FloatArray(W)
             for (y in y0 until y1) {
                 val o = y * W
+                /* sin corrector de base de tiempo: las líneas se desplazan un poco, más abajo (cabezales) mucho más */
+                var off = 1.3f * Math.sin(y * .11 + t * .35).toFloat() + .9f * Math.sin(y * .037 - t * .2).toFloat()
+                val hr = hsh(y, t, 1)
+                if (hr % 6 == 0) off += (if ((hr shr 8) and 1 == 0) 1.6f else -1.6f)
+                if (y >= headY) {
+                    val f = (y - headY).toFloat() / Math.max(1, H - headY)
+                    off += W * .05f * f * f * (.4f + .6f * Math.sin(t * .9 + y * .5).toFloat()) + ((hsh(y, t, 2) % 9) - 4) * f * sc * 1.5f
+                }
+                val offI = Math.round(off * sc)
                 for (x in 0 until W) {
-                    val c = d[o + x]
+                    val c = src[o + min(W - 1, max(0, x - offI))]
                     val r = ((c shr 16) and 255).toFloat(); val g = ((c shr 8) and 255).toFloat(); val b = (c and 255).toFloat()
                     val l = .299f * r + .587f * g + .114f * b
                     yy[x] = l; uu[x] = (b - l) * .564f; vv[x] = (r - l) * .713f
                 }
                 for (x in 0 until W) { ys[x] = (yy[max(0, x - 1)] + 2f * yy[x] + yy[min(W - 1, x + 1)]) * .25f }
                 for (x in 0 until W) { py[x + 1] = py[x] + ys[x]; pu[x + 1] = pu[x] + uu[x]; pv[x + 1] = pv[x] + vv[x] }
+                val inBand = y >= headY
+                val dash = inBand && hsh(y, t, 3) % 4 == 0
+                val dx0 = if (dash) hsh(y, t, 4) % W else 0
+                val dl = if (dash) W / 30 + hsh(y, t, 5) % (W / 14) else 0
                 for (x in 0 until W) {
                     val lo = max(0, x - 3); val hi = min(W - 1, x + 3)
                     val yb = (py[hi + 1] - py[lo]) / (hi - lo + 1)
-                    val yo = ys[x] + .9f * (ys[x] - yb)
-                    val clo = max(0, x - shift - k); val chi = min(W - 1, x - shift + k)
-                    val cc = if (chi >= clo) (chi - clo + 1).toFloat() else 1f
-                    val u2 = (pu[max(0, chi) + 1] - pu[clo]) / cc
-                    val v2 = (pv[max(0, chi) + 1] - pv[clo]) / cc
-                    val r = yo + v2 / .713f
-                    val b = yo + u2 / .564f
-                    val g = (yo - .299f * r - .114f * b) / .587f
+                    var yo = ys[x] + 1.1f * (ys[x] - yb)
+                    val clo = max(0, x - shift - k); val chi = max(clo, min(W - 1, x - shift + k))
+                    val cc = (chi - clo + 1).toFloat()
+                    var u2 = (pu[chi + 1] - pu[clo]) / cc
+                    var v2 = (pv[chi + 1] - pv[clo]) / cc
+                    /* ruido de color a franjas, como en las cintas gastadas */
+                    val nn = hsh(y, x / 3, t + 7)
+                    u2 += ((nn and 255) - 128) * .09f
+                    v2 += (((nn shr 8) and 255) - 128) * .09f
+                    if (dash && x >= dx0 && x < dx0 + dl) { yo = 232f; u2 *= .2f; v2 *= .2f }
+                    var r = yo + v2 / .713f
+                    var b = yo + u2 / .564f
+                    var g = (yo - .299f * r - .114f * b) / .587f
+                    /* bordes laterales oscuros de la cinta */
+                    val ex = x.toFloat() / W
+                    if (ex < .012f) { val q = .18f + ex / .012f * .82f; r *= q; g *= q; b *= q }
+                    else if (ex > .984f) { val q = .1f; r *= q; g *= q; b *= q }
+                    else if (ex > .978f) { r += 70f; g += 70f; b += 75f }
+                    if (y >= H - 2) { r = 215f + (nn and 31); g = r; b = r }
                     d[o + x] = (255 shl 24) or (cl(r) shl 16) or (cl(g) shl 8) or cl(b)
                 }
             }
