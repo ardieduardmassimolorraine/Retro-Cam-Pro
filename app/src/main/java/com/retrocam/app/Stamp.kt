@@ -20,7 +20,7 @@ object Stamp {
     private val MES_EN = arrayOf("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
 
     /** La videocámara VHS dibuja siempre su pantalla (TBC, SP, hora y fecha), como la real. */
-    fun forced(cam: Cam, prefs: Prefs) = cam.id == "vhsreal" && prefs.osd
+    fun forced(cam: Cam, prefs: Prefs) = cam.id == "vhsreal" && prefs.vhsOsd
 
     /** Hay algo que dibujar sobre la imagen (fecha, marca de agua o la pantalla de la VHS). */
     fun active(cam: Cam, prefs: Prefs) = prefs.dateStamp || prefs.watermark.isNotEmpty() || forced(cam, prefs)

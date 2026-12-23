@@ -273,7 +273,46 @@ class Pipeline {
     /* ------------------------------------------------------------------ */
     /* sensorPass                                                          */
     /* ------------------------------------------------------------------ */
+    /**
+     * Señal de VHS de verdad: la luminancia conserva el detalle con halos (realce de bordes), y el color
+     * tiene poco ancho de banda: se difumina en horizontal y llega un poco retrasado.
+     */
+    private fun vhsPass(d: IntArray, W: Int, H: Int) {
+        val k = Math.max(3, W / 36)
+        val shift = Math.max(1, W / 140)
+        Par.rows(H) { y0, y1 ->
+            val yy = FloatArray(W); val uu = FloatArray(W); val vv = FloatArray(W)
+            val py = FloatArray(W + 1); val pu = FloatArray(W + 1); val pv = FloatArray(W + 1)
+            val ys = FloatArray(W)
+            for (y in y0 until y1) {
+                val o = y * W
+                for (x in 0 until W) {
+                    val c = d[o + x]
+                    val r = ((c shr 16) and 255).toFloat(); val g = ((c shr 8) and 255).toFloat(); val b = (c and 255).toFloat()
+                    val l = .299f * r + .587f * g + .114f * b
+                    yy[x] = l; uu[x] = (b - l) * .564f; vv[x] = (r - l) * .713f
+                }
+                for (x in 0 until W) { ys[x] = (yy[max(0, x - 1)] + 2f * yy[x] + yy[min(W - 1, x + 1)]) * .25f }
+                for (x in 0 until W) { py[x + 1] = py[x] + ys[x]; pu[x + 1] = pu[x] + uu[x]; pv[x + 1] = pv[x] + vv[x] }
+                for (x in 0 until W) {
+                    val lo = max(0, x - 3); val hi = min(W - 1, x + 3)
+                    val yb = (py[hi + 1] - py[lo]) / (hi - lo + 1)
+                    val yo = ys[x] + .9f * (ys[x] - yb)
+                    val clo = max(0, x - shift - k); val chi = min(W - 1, x - shift + k)
+                    val cc = if (chi >= clo) (chi - clo + 1).toFloat() else 1f
+                    val u2 = (pu[max(0, chi) + 1] - pu[clo]) / cc
+                    val v2 = (pv[max(0, chi) + 1] - pv[clo]) / cc
+                    val r = yo + v2 / .713f
+                    val b = yo + u2 / .564f
+                    val g = (yo - .299f * r - .114f * b) / .587f
+                    d[o + x] = (255 shl 24) or (cl(r) shl 16) or (cl(g) shl 8) or cl(b)
+                }
+            }
+        }
+    }
+
     private fun sensorPass(d: IntArray, W: Int, H: Int, emu: Cam, fx: Fx, noiseMult: Float, useAe: Boolean, updateAe: Boolean) {
+        if (emu.id == "vhsreal") vhsPass(d, W, H)
         val n = W * H
         val needCopy = emu.chroma != 0 || emu.fisheye || emu.bleed != 0
         if (needCopy) {

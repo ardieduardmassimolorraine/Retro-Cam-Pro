@@ -88,6 +88,11 @@ class Prefs(ctx: Context) {
         get() = sp.getStringSet("openSecs", emptySet()) ?: emptySet()
         set(v) { sp.edit().putStringSet("openSecs", HashSet(v)).apply() }
 
+    /** Pantalla de la cámara VHS REAL (TBC, SP, hora y fecha): se puede encender o apagar. */
+    var vhsOsd: Boolean
+        get() = sp.getBoolean("vhsOsd", true)
+        set(v) { sp.edit().putBoolean("vhsOsd", v).apply() }
+
     var realSize: Boolean
         get() = sp.getBoolean("realSize", false)
         set(v) { sp.edit().putBoolean("realSize", v).apply() }

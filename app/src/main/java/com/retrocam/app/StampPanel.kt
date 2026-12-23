@@ -62,6 +62,7 @@ object StampPanel {
         col.orientation = LinearLayout.VERTICAL
         col.setPadding(ctx.dp(18), ctx.dp(14), ctx.dp(18), ctx.dp(20))
         col.addView(label(ctx, T.t("FECHA Y MARCA DE AGUA", "DATE AND WATERMARK"), 12f, C_DIM, true), lp(WRAP, WRAP, 0, 0, 0, ctx.dp(10)))
+        col.addView(toggle(ctx, T.t("Pantalla de la cámara VHS REAL (TBC, SP, hora y fecha)", "REAL VHS camera screen (TBC, SP, time and date)"), prefs.vhsOsd) { prefs.vhsOsd = it; onChange() })
         col.addView(toggle(ctx, T.t("Imprimir fecha y hora", "Print date and time"), prefs.dateStamp) { prefs.dateStamp = it; onChange() })
         col.addView(choice(ctx, T.t("Qué imprimir", "What to print"), listOf(T.t("FECHA", "DATE"), T.t("FECHA Y HORA", "DATE + TIME"), T.t("HORA", "TIME")), prefs.stampContent) { prefs.stampContent = it; onChange() })
         col.addView(choice(ctx, T.t("Estilo", "Style"), listOf("AUTO", T.t("ROLLO", "FILM"), "VHS", "REC", "LCD", T.t("LIMPIO", "CLEAN")), prefs.stampStyle) { prefs.stampStyle = it; onChange() })
