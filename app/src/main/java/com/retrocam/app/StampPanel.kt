@@ -57,6 +57,33 @@ object StampPanel {
         return block(ctx, r)
     }
 
+    private fun fields(ctx: Context, defs: List<Triple<String, String, Int>>, onVal: (Int, Int) -> Unit): LinearLayout {
+        val r = hRow(ctx)
+        for ((i, d) in defs.withIndex()) {
+            val col = LinearLayout(ctx)
+            col.orientation = LinearLayout.VERTICAL
+            col.addView(label(ctx, d.first, 10.5f, C_DIM, true))
+            val et = EditText(ctx)
+            et.setText(d.second)
+            et.setSingleLine(true)
+            et.inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            et.filters = arrayOf(android.text.InputFilter.LengthFilter(d.third))
+            et.setTextColor(C_TEXT)
+            et.gravity = android.view.Gravity.CENTER
+            et.addTextChangedListener(object : android.text.TextWatcher {
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    val v = s?.toString()?.toIntOrNull() ?: return
+                    onVal(i, v)
+                }
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            })
+            col.addView(et, lp(MATCH, WRAP))
+            r.addView(col, lp(0, WRAP, 0, 0, ctx.dp(8), 0).also { it.weight = 1f })
+        }
+        return block(ctx, r)
+    }
+
     fun build(ctx: Context, prefs: Prefs, onChange: () -> Unit): LinearLayout {
         val col = LinearLayout(ctx)
         col.orientation = LinearLayout.VERTICAL
@@ -70,6 +97,27 @@ object StampPanel {
         col.addView(choice(ctx, T.t("Posición de la fecha", "Date position"), listOf("↘", "↙", "↗", "↖"), prefs.stampPos) { prefs.stampPos = it; onChange() })
         col.addView(choice(ctx, T.t("Tamaño", "Size"), listOf(T.t("PEQUEÑO", "SMALL"), "NORMAL", T.t("GRANDE", "LARGE")), prefs.stampSize) { prefs.stampSize = it; onChange() })
         col.addView(toggle(ctx, T.t("Año de época de la cámara (ej. 2004)", "Camera-era year (e.g. 2004)"), prefs.eraDate) { prefs.eraDate = it; onChange() })
+
+        col.addView(toggle(ctx, T.t("Poner mi propia fecha (ej. 1985, 1900…)", "Use my own date (e.g. 1985, 1900…)"), prefs.customDate) {
+            if (it && prefs.cdY <= 0) { val n = java.util.Calendar.getInstance(); prefs.cdD = n.get(java.util.Calendar.DAY_OF_MONTH); prefs.cdM = n.get(java.util.Calendar.MONTH) + 1; prefs.cdY = n.get(java.util.Calendar.YEAR) }
+            prefs.customDate = it; onChange()
+        })
+        col.addView(fields(ctx, listOf(
+            Triple(T.t("DÍA", "DAY"), if (prefs.cdD > 0) prefs.cdD.toString() else "", 2),
+            Triple(T.t("MES", "MONTH"), if (prefs.cdM > 0) prefs.cdM.toString() else "", 2),
+            Triple(T.t("AÑO", "YEAR"), if (prefs.cdY > 0) prefs.cdY.toString() else "", 4))) { i, v ->
+            when (i) { 0 -> prefs.cdD = v; 1 -> prefs.cdM = v; else -> prefs.cdY = v }
+            if (prefs.cdY > 0) { prefs.customDate = true }
+            onChange()
+        })
+        col.addView(toggle(ctx, T.t("Poner mi propia hora", "Use my own time"), prefs.customTime) { prefs.customTime = it; if (it && prefs.ctH < 0) { prefs.ctH = 12; prefs.ctM = 0 }; onChange() })
+        col.addView(fields(ctx, listOf(
+            Triple(T.t("HORA", "HOUR"), if (prefs.ctH >= 0) prefs.ctH.toString() else "", 2),
+            Triple(T.t("MIN", "MIN"), if (prefs.ctM >= 0) prefs.ctM.toString() else "", 2))) { i, v ->
+            if (i == 0) prefs.ctH = v else prefs.ctM = v
+            if (prefs.ctH >= 0) prefs.customTime = true
+            onChange()
+        })
 
         val wm = LinearLayout(ctx)
         wm.orientation = LinearLayout.VERTICAL

@@ -299,12 +299,12 @@ class Pipeline {
             for (y in y0 until y1) {
                 val o = y * W
                 /* sin corrector de base de tiempo: las líneas se desplazan un poco, más abajo (cabezales) mucho más */
-                var off = 1.3f * Math.sin(y * .11 + t * .35).toFloat() + .9f * Math.sin(y * .037 - t * .2).toFloat()
+                var off = .4f * Math.sin(y * .11 + t * .35).toFloat() + .3f * Math.sin(y * .037 - t * .2).toFloat()
                 val hr = hsh(y, t, 1)
-                if (hr % 6 == 0) off += (if ((hr shr 8) and 1 == 0) 1.6f else -1.6f)
+                if (hr % 14 == 0) off += (if ((hr shr 8) and 1 == 0) .7f else -.7f)
                 if (y >= headY) {
                     val f = (y - headY).toFloat() / Math.max(1, H - headY)
-                    off += W * .05f * f * f * (.4f + .6f * Math.sin(t * .9 + y * .5).toFloat()) + ((hsh(y, t, 2) % 9) - 4) * f * sc * 1.5f
+                    off += W * .012f * f * f + ((hsh(y, t, 2) % 5) - 2) * f * sc * .6f
                 }
                 val offI = Math.round(off * sc)
                 for (x in 0 until W) {
@@ -316,7 +316,7 @@ class Pipeline {
                 for (x in 0 until W) { ys[x] = (yy[max(0, x - 1)] + 2f * yy[x] + yy[min(W - 1, x + 1)]) * .25f }
                 for (x in 0 until W) { py[x + 1] = py[x] + ys[x]; pu[x + 1] = pu[x] + uu[x]; pv[x + 1] = pv[x] + vv[x] }
                 val inBand = y >= headY
-                val dash = inBand && hsh(y, t, 3) % 4 == 0
+                val dash = false
                 val dx0 = if (dash) hsh(y, t, 4) % W else 0
                 val dl = if (dash) W / 30 + hsh(y, t, 5) % (W / 14) else 0
                 for (x in 0 until W) {
@@ -339,8 +339,6 @@ class Pipeline {
                     val ex = x.toFloat() / W
                     if (ex < .012f) { val q = .18f + ex / .012f * .82f; r *= q; g *= q; b *= q }
                     else if (ex > .984f) { val q = .1f; r *= q; g *= q; b *= q }
-                    else if (ex > .978f) { r += 70f; g += 70f; b += 75f }
-                    if (y >= H - 2) { r = 215f + (nn and 31); g = r; b = r }
                     d[o + x] = (255 shl 24) or (cl(r) shl 16) or (cl(g) shl 8) or cl(b)
                 }
             }

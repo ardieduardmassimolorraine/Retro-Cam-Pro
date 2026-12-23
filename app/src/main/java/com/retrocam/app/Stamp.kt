@@ -37,11 +37,25 @@ object Stamp {
         }
     }
 
+    /** Fecha y hora que se imprimen: las de ahora, o las que el usuario puso (los segundos siguen corriendo). */
+    fun now(prefs: Prefs): Calendar {
+        val c = Calendar.getInstance()
+        if (prefs.customDate && prefs.cdY > 0) {
+            c.set(prefs.cdY, Math.max(0, Math.min(11, prefs.cdM - 1)), 1)
+            c.set(Calendar.DAY_OF_MONTH, Math.max(1, Math.min(c.getActualMaximum(Calendar.DAY_OF_MONTH), prefs.cdD)))
+        }
+        if (prefs.customTime && prefs.ctH >= 0) {
+            c.set(Calendar.HOUR_OF_DAY, Math.min(23, prefs.ctH))
+            c.set(Calendar.MINUTE, Math.max(0, Math.min(59, prefs.ctM)))
+        }
+        return c
+    }
+
     private fun two(v: Int) = String.format("%02d", v)
 
     fun dateStr(cam: Cam, prefs: Prefs, c: Calendar, style: Int): String {
         val d = c.get(Calendar.DAY_OF_MONTH); val m = c.get(Calendar.MONTH); val y0 = c.get(Calendar.YEAR)
-        val y = if (prefs.eraDate) cam.yr else y0
+        val y = if (prefs.eraDate && !prefs.customDate) cam.yr else y0
         var f = prefs.stampFmt
         if (style == 2 && f == 0) f = 2
         val mes = (if (T.en) MES_EN else MES_ES)[m]
@@ -66,7 +80,7 @@ object Stamp {
     /** Texto de una línea (para vistas previas simples). */
     fun text(cam: Cam, prefs: Prefs): String {
         val st = styleOf(cam, prefs)
-        val c = Calendar.getInstance()
+        val c = now(prefs)
         return when (prefs.stampContent) {
             2 -> timeStr(c, st)
             1 -> dateStr(cam, prefs, c, st) + "  " + timeStr(c, st)
@@ -285,7 +299,7 @@ object Stamp {
         val ow = ts * .22f
         val white = 0xFFEDEDED.toInt()
         val black = 0xFF000000.toInt()
-        val c = Calendar.getInstance()
+        val c = now(prefs)
         val content = if (forced) 1 else prefs.stampContent
         val showTime = showDate && content != 0
         val showD = showDate && content != 2
@@ -310,7 +324,7 @@ object Stamp {
             if (showTime) outlined(cv, p, timeStr(c, 3), rx, top + ts * 2.1f, Paint.Align.RIGHT, white, black, ow)
         }
         if (showD) {
-            val y = if (prefs.eraDate) cam.yr else c.get(Calendar.YEAR)
+            val y = if (prefs.eraDate && !prefs.customDate) cam.yr else c.get(Calendar.YEAR)
             val t = MES_EN[c.get(Calendar.MONTH)] + " " + two(c.get(Calendar.DAY_OF_MONTH)) + "." + two(y % 100)
             outlined(cv, p, t, rx, h * .87f, Paint.Align.RIGHT, white, black, ow)
         }
@@ -367,7 +381,7 @@ object Stamp {
         if (showDate) {
             p.textSize = size
             if (st == 2) p.letterSpacing = .06f
-            val c = Calendar.getInstance()
+            val c = now(prefs)
             val lines = ArrayList<String>()
             val date = dateStr(cam, prefs, c, st)
             val time = timeStr(c, st)

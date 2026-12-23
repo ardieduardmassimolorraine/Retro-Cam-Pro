@@ -93,6 +93,19 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("vhsOsd", true)
         set(v) { sp.edit().putBoolean("vhsOsd", v).apply() }
 
+    /** Fecha y hora propias para el sello (en vez de las de hoy). */
+    var customDate: Boolean
+        get() = sp.getBoolean("customDate", false)
+        set(v) { sp.edit().putBoolean("customDate", v).apply() }
+    var cdD: Int get() = sp.getInt("cdD", 0); set(v) { sp.edit().putInt("cdD", v).apply() }
+    var cdM: Int get() = sp.getInt("cdM", 0); set(v) { sp.edit().putInt("cdM", v).apply() }
+    var cdY: Int get() = sp.getInt("cdY", 0); set(v) { sp.edit().putInt("cdY", v).apply() }
+    var customTime: Boolean
+        get() = sp.getBoolean("customTime", false)
+        set(v) { sp.edit().putBoolean("customTime", v).apply() }
+    var ctH: Int get() = sp.getInt("ctH", -1); set(v) { sp.edit().putInt("ctH", v).apply() }
+    var ctM: Int get() = sp.getInt("ctM", -1); set(v) { sp.edit().putInt("ctM", v).apply() }
+
     var realSize: Boolean
         get() = sp.getBoolean("realSize", false)
         set(v) { sp.edit().putBoolean("realSize", v).apply() }

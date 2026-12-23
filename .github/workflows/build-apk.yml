@@ -31,6 +31,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          VER=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          cp app/build/outputs/apk/debug/app-debug.apk "RetroCam-v${VER}.apk"
           cp app/build/outputs/apk/debug/app-debug.apk RetroCam-11.0.apk
           gh release delete apk-latest --yes --cleanup-tag || true
-          gh release create apk-latest RetroCam-11.0.apk --title "RetroCam 11.0 (APK)" --notes "APK de depuración instalable directo. Compilado automáticamente desde main." --target main
+          gh release create apk-latest "RetroCam-v${VER}.apk" RetroCam-11.0.apk --title "RetroCam v${VER}" --notes "RetroCam v${VER}. Se instala encima de la versión anterior (misma firma). Compilado automáticamente desde main." --target main
