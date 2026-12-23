@@ -99,7 +99,7 @@ class StampOverlay(ctx: Context, private val target: android.widget.ImageView, p
 
     override fun onDraw(c: android.graphics.Canvas) {
         val cm = cam ?: return
-        if (!show || !(prefs.dateStamp || prefs.watermark.isNotEmpty())) return
+        if (!show || !Stamp.active(cm, prefs)) return
         val dr = target.drawable ?: return
         val iw = dr.intrinsicWidth; val ih = dr.intrinsicHeight
         if (iw <= 0 || ih <= 0 || width <= 0 || height <= 0) return

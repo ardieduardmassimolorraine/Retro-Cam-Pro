@@ -19,9 +19,16 @@ object Stamp {
     private val MES_ES = arrayOf("ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV", "DIC")
     private val MES_EN = arrayOf("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
 
+    /** La videocámara VHS dibuja siempre su pantalla (TBC, SP, hora y fecha), como la real. */
+    fun forced(cam: Cam, prefs: Prefs) = cam.id == "vhsreal" && prefs.osd
+
+    /** Hay algo que dibujar sobre la imagen (fecha, marca de agua o la pantalla de la VHS). */
+    fun active(cam: Cam, prefs: Prefs) = prefs.dateStamp || prefs.watermark.isNotEmpty() || forced(cam, prefs)
+
     fun styleOf(cam: Cam, prefs: Prefs): Int {
         val s = prefs.stampStyle
         if (s in 1..5) return s
+        if (cam.id == "vhsreal") return 2
         return when {
             cam.vhs -> 2
             cam.cat == "video" -> 3
@@ -197,9 +204,9 @@ object Stamp {
                 p.clearShadowLayer()
             }
             3 -> { /* TÍTULO VHS: grande, blanco con contorno y sombra azul/roja desplazada */
-                p.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                p.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
                 p.textSize = Math.max(15f, w * .056f * kk)
-                p.letterSpacing = .05f
+                p.letterSpacing = .02f
                 val y = cy + p.textSize * .33f
                 val o = Math.max(1.5f, w * .004f)
                 p.textAlign = Paint.Align.CENTER
@@ -239,7 +246,7 @@ object Stamp {
      * con suavizado y un fantasma de color: así se degradan como la imagen, no quedan "pegados" encima.
      */
     fun draw(cv: Canvas, w: Int, h: Int, cam: Cam, prefs: Prefs, forceDate: Boolean = false, video: Boolean = false) {
-        if (prefs.watermark.isEmpty() && !(prefs.dateStamp || forceDate)) return
+        if (!forceDate && !active(cam, prefs)) return
         val st = styleOf(cam, prefs)
         val lw = when (st) { 2 -> 320; 3 -> 384; 4 -> 448; 1 -> Math.min(w, Math.max(420, cam.w)); else -> w }
         if (lw >= w || w < 64 || h < 64) { inner(cv, w, h, cam, prefs, forceDate, video); return }
@@ -265,11 +272,58 @@ object Stamp {
         cv.drawBitmap(bm, null, dst, bp)
     }
 
+
+    /** Pantalla de una videocámara VHS: casete + TBC arriba a la izquierda, SP y hora arriba a la derecha, fecha abajo, título al centro. */
+    private fun vhsLayout(cv: Canvas, w: Int, h: Int, cam: Cam, prefs: Prefs, wm: String, showDate: Boolean, forced: Boolean) {
+        val p = Paint(0)
+        p.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        val ref = Math.min(w.toFloat(), h * 1.3333f)
+        val kk = when (prefs.stampSize) { 0 -> .85f; 2 -> 1.2f; else -> 1f }
+        val ts = Math.max(11f, ref * .062f * kk)
+        p.textSize = ts
+        p.letterSpacing = .02f
+        val ow = ts * .22f
+        val white = 0xFFEDEDED.toInt()
+        val black = 0xFF000000.toInt()
+        val c = Calendar.getInstance()
+        val content = if (forced) 1 else prefs.stampContent
+        val showTime = showDate && content != 0
+        val showD = showDate && content != 2
+        val mx = w * .085f
+        val top = h * .15f
+        val rx = w - mx
+        if (showDate) {
+            val cwid = ts * 1.5f; val chei = ts * .95f
+            val box = RectF(mx, top, mx + cwid, top + chei)
+            p.style = Paint.Style.FILL
+            p.color = black
+            cv.drawRoundRect(RectF(box.left - ow * .5f, box.top - ow * .5f, box.right + ow * .5f, box.bottom + ow * .5f), 3f, 3f, p)
+            p.color = white
+            cv.drawRoundRect(box, 2f, 2f, p)
+            p.color = 0xFF1A1A1A.toInt()
+            cv.drawRect(box.left + cwid * .12f, box.top + chei * .22f, box.right - cwid * .12f, box.bottom - chei * .22f, p)
+            p.color = white
+            cv.drawCircle(box.left + cwid * .32f, box.centerY(), chei * .17f, p)
+            cv.drawCircle(box.right - cwid * .32f, box.centerY(), chei * .17f, p)
+            outlined(cv, p, "TBC", mx - ts * .02f, top + chei + ts * 1.15f, Paint.Align.LEFT, 0xFF22D02A.toInt(), black, ow)
+            outlined(cv, p, "SP", rx, top + ts * .9f, Paint.Align.RIGHT, white, black, ow)
+            if (showTime) outlined(cv, p, timeStr(c, 3), rx, top + ts * 2.1f, Paint.Align.RIGHT, white, black, ow)
+        }
+        if (showD) {
+            val y = if (prefs.eraDate) cam.yr else c.get(Calendar.YEAR)
+            val t = MES_EN[c.get(Calendar.MONTH)] + " " + two(c.get(Calendar.DAY_OF_MONTH)) + "." + two(y % 100)
+            outlined(cv, p, t, rx, h * .87f, Paint.Align.RIGHT, white, black, ow)
+        }
+        if (wm.isNotEmpty()) centerMark(cv, w, h, wm, 3, kk)
+    }
+
     private fun inner(cv: Canvas, w: Int, h: Int, cam: Cam, prefs: Prefs, forceDate: Boolean, video: Boolean) {
         val wm = prefs.watermark
-        val showDate = prefs.dateStamp || forceDate
+        val forced = forced(cam, prefs)
+        val showDate = prefs.dateStamp || forceDate || forced
         if (wm.isEmpty() && !showDate) return
         val st = styleOf(cam, prefs)
+        if (st == 2) { vhsLayout(cv, w, h, cam, prefs, wm, showDate, forced); return }
         val p = Paint(if (st == 2) 0 else Paint.ANTI_ALIAS_FLAG)
         p.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         val k = when (prefs.stampSize) { 0 -> .034f; 2 -> .054f; else -> .042f }

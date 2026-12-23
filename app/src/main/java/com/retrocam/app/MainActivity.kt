@@ -110,7 +110,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         }
     }
     /** Si hay fecha o marca de agua impresas, el texto de pantalla de la cámara se oculta (no se amontonan). */
-    private fun extraText() = prefs.dateStamp || prefs.watermark.isNotEmpty()
+    private fun extraText() = Stamp.active(engine.cam, prefs)
 
     private val clockTick = object : Runnable {
         override fun run() {
@@ -872,7 +872,7 @@ class MainActivity : AppCompatActivity(), CameraEngine.Listener {
         vf.hudTL = if (on) c.hud + "\n" + c.iso else null
         vf.hudBL = if (on) c.osd else null
         vf.hudClock = if (on) clockStr() else null
-        vf.stampCam = if (prefs.dateStamp || prefs.watermark.isNotEmpty()) c else null
+        vf.stampCam = if (Stamp.active(c, prefs)) c else null
         vf.stampPrefs = prefs
         vf.invalidate()
         if (rebuild) {
